@@ -1,0 +1,8 @@
+node_modules/
+dist/
+dev-dist/
+coverage/
+*.log
+.env*
+# Local exports from the app (deployment records, saved configs) stay out of git.
+exports/
