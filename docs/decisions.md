@@ -32,3 +32,13 @@ Decisions made by the user. Add new ones at the bottom with the date.
 
 ### Records
 - Each config has a user-chosen name plus a date; the deployment record stores both.
+
+### Schema (step 3)
+- Four JSON kinds, each with a `schema` version: sensor catalog (ships with the app), profile (named config, single source of truth), node snapshot (raw settings, taken before every write; restore = write it back), deployment record (JSON + CSV, one CSV row per sensor). Slots, DATACONV, layout, byte budget, formatter and vectors are always derived, never stored. Full shapes in `docs/schema.md`.
+- Sensor serials live in the deployment record only; a profile is a reusable template.
+- PAYVER carries a per-profile layout number (1-255). The generated formatter checks it and returns an error on mismatch. The Things Stack formatter is set per end device. (ThingsBoard `status` will show this number instead of 1.)
+- The catalog includes the unverified types from the reference formatter (Hydros 21, TEROS 12, TEROS 21), marked `unverified`; the app warns and Verify is stricter for them.
+- Command timeouts are app settings stored per laptop, not part of the profile.
+- Sensor interrogation results (ttt, value count, C! support) go into the deployment record and only produce warnings when they disagree with the catalog.
+- Validation is hand-written (no JSON Schema library), with plain-language messages.
+- Deployment record gets generic fields only for now: site, optional location (lat/lon), notes, and an optional free-text position per sensor.
