@@ -15,6 +15,7 @@ Decisions made by the user. Add new ones at the bottom with the date.
 
 ### Hosting
 - Run locally for now (`npm run dev` / `npm run preview` on localhost). No public deployment.
+- Field use for now: a laptop running the app on localhost (Android phones cannot reach a laptop's localhost, and Chrome will not run the service worker over a self-signed certificate). Revisit public hosting once the app is usable.
 
 ### Payload formatter
 - The generator writes the whole Things Stack formatter from the profile's payload layout (not just `SENSOR_CONFIG`), keeping FPort 3, 5 and 100 handling.
