@@ -1,0 +1,44 @@
+{
+  "note": "Real payloads from AT+PLDTA (UTC timestamps) and the values we verified by hand. Layout for the 27-byte records: BAT(2) VER(1) + 3 x four uint16 big-endian (permittivity/100, temp/10 signed, bulk EC, padding).",
+  "records": [
+    {
+      "label": "good, 2026-11-16 18:13:54 UTC",
+      "hex": "0e2e01 0077 00cd 0010 0000 006c 00d0 0000 0000 0070 00cd 0000 0000",
+      "expected": {
+        "battery_mv": 3630, "payload_ver": 1,
+        "sensors": [
+          { "address": 1, "permittivity": 1.19, "temp_c": 20.5, "bulk_ec_uscm": 16 },
+          { "address": 2, "permittivity": 1.08, "temp_c": 20.8, "bulk_ec_uscm": 0 },
+          { "address": 3, "permittivity": 1.12, "temp_c": 20.5, "bulk_ec_uscm": 0 }
+        ]
+      }
+    },
+    {
+      "label": "good, 2026-11-13 21:29:09 UTC (earlier sequential config, same layout)",
+      "hex": "0e1c01 0075 00bf 0010 0000 006c 00c0 0000 0000 0072 00bf 0000 0000",
+      "expected": {
+        "battery_mv": 3612, "payload_ver": 1,
+        "sensors": [
+          { "address": 1, "permittivity": 1.17, "temp_c": 19.1, "bulk_ec_uscm": 16 },
+          { "address": 2, "permittivity": 1.08, "temp_c": 19.2, "bulk_ec_uscm": 0 },
+          { "address": 3, "permittivity": 1.14, "temp_c": 19.1, "bulk_ec_uscm": 0 }
+        ]
+      }
+    },
+    {
+      "label": "all-zero data (no sensor replies captured), 2026-11-16 17:54:22 UTC",
+      "hex": "0e2e01 000000000000000000000000000000000000000000000000",
+      "expected": { "battery_mv": 3630, "sensors_with_reading": 0 }
+    },
+    {
+      "label": "51 bytes: stale slots 1-3 still emitting 24 zero bytes, 2026-11-16 18:05:58 UTC",
+      "hex": "0e2e01 000000000000000000000000000000000000000000000000 0077 00cd 0010 0000 006c 00d0 0000 0000 0070 00cd 0000 0000",
+      "expected": { "layout_error": "length 51, expected 27" }
+    }
+  ],
+  "sensors_seen": [
+    { "address": 1, "id_reply": "114METER   SLYX14100SX14000000530", "model": "SLYX14 (Solyx 14)", "firmware": "100", "sdi12_version": "1.4" },
+    { "address": 2, "id_reply": "214METER   SLYX14100SX14000000367" },
+    { "address": 3, "id_reply": "314METER   SLYX14100SX14000000536" }
+  ]
+}
