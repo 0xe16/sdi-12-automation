@@ -26,6 +26,7 @@ Decisions made by the user. Add new ones at the bottom with the date.
 ### Node interaction
 - Forced uplink for Verify: the user presses the node's button; the app then reads `AT+PLDTA`.
 - AT PIN: sent as raw text with no `AT` prefix. Kept in memory for the session only, never saved. On `Incorrect password`, resend the PIN and retry the command once; if it still fails, stop and ask the user to re-enter the PIN.
+- Connect order (2026-11-18): after BLE connects, the PIN is the first thing sent. No AT command (not even `AT+VER=?` for the firmware check) goes out before the PIN is accepted.
 - The node asks for the PIN again after some time even while BLE stays connected; any command (including keep-alive) may hit this.
 - Keep-alive is allowed: when idle, send `AT+TDC=?` about every 40 s (BLE shuts down after 60 s without traffic).
 - The SDI-12 BLE console uses the same BLE handling as the uploaded `dragino-ble-console_v3.html` (chunked writes, line reassembly).
