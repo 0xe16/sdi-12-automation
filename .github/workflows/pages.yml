@@ -1,10 +1,13 @@
-# Builds the tool and publishes it to GitHub Pages on every push to main.
-# One-time setup: repo Settings > Pages > Source: "GitHub Actions".
+# Builds the tool and publishes it to GitHub Pages.
+# For now it runs only when started by hand (Actions tab > Publish to GitHub Pages > Run workflow),
+# because Pages is not switched on yet and every run would fail.
+# To publish automatically on every push to main later, add back:
+#   push:
+#     branches: [main]
+# One-time setup: repo Settings > Pages > Source: "GitHub Actions" (needs GitHub Pro for a private repo).
 name: Publish to GitHub Pages
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:

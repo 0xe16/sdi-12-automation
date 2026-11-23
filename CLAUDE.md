@@ -46,7 +46,7 @@ Full node reference: `reference/sdi12-lb-node-reference.md`. Real console transc
 | `code/src/page-lite.html` + `ui-lite.js` | Lite version (v3 minus the 2026-11-23 additions). |
 | `code/src/page.html` + `ui.js` | Original stepwise proof of concept (more explanation, fewer features). |
 | `code/build.js` | Inlines core + UI + formatter into single self-contained HTML files (`sdi12-node-setup-*.html`), and builds the GitHub Pages site in `code/dist/`: v3 as `index.html` plus `sw.js` (offline service worker). Built files are not committed. |
-| `.github/workflows/pages.yml` | On push to `main`: core tests, build, publish `code/dist/` to GitHub Pages. One-time setup: repo Settings > Pages > Source: GitHub Actions. |
+| `.github/workflows/pages.yml` | Core tests, build, publish `code/dist/` to GitHub Pages. Manual-only for now (Actions tab > Run workflow) until Pages is switched on; then add back the push-to-`main` trigger. One-time setup: repo Settings > Pages > Source: GitHub Actions (needs GitHub Pro for a private repo). Until then use `node code/serve.js`. |
 | `code/serve.js` | Builds, then serves `code/dist/` on localhost (no GitHub, no installs): the same page and offline service worker that Pages would publish. |
 | `code/tests-core.js` | 58 Node tests for core.js (`node tests-core.js`). |
 | `code/ui-test*.js` | Headless-Chrome tests with Playwright against the fake node (`NODE_PATH=<playwright install> node ui-test-v3.js`). |
