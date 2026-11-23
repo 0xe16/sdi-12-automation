@@ -202,6 +202,16 @@ var FORMATTER_TEMPLATE = "";  // set by the page (or by tests) before generating
 
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
+// Highest SDI-12 address a node config can use: one per SENSOR_CONFIG entry in the master formatter
+// (address n = entry n). The master covers 1-9; the tool follows whatever the master defines.
+function maxAddress() {
+  var m = /var SENSOR_CONFIG = \[([^\]]*)\];/.exec(FORMATTER_TEMPLATE || "");
+  return m ? m[1].split(",").length : 9;
+}
+
+// The manual says the node stores at most 55 bytes of each record (AT+PLDTA); untested on v1.3.2.
+var STORED_RECORD_MAX = 55;
+
 // ---- Generator ----------------------------------------------------------------
 
 function validateProfile(profile) {
@@ -209,8 +219,8 @@ function validateProfile(profile) {
   var seen = {};
   if (!profile.sensors || profile.sensors.length === 0) { errors.push("Add at least one sensor."); }
   (profile.sensors || []).forEach(function (s) {
-    if (!(s.address >= 1 && s.address <= 6) || s.address % 1 !== 0) {
-      errors.push("Address " + s.address + " is outside 1-6 (the Things Stack formatter supports addresses 1-6).");
+    if (!(s.address >= 1 && s.address <= maxAddress()) || s.address % 1 !== 0) {
+      errors.push("Address " + s.address + " is outside 1-" + maxAddress() + " (the master formatter covers addresses 1-" + maxAddress() + ").");
     }
     if (seen[s.address]) { errors.push("Address " + s.address + " is used twice."); }
     seen[s.address] = true;
@@ -266,6 +276,9 @@ function generateConfig(profile) {
   }
   if (errors.length > 0) { return { errors: errors, warnings: warnings }; }
 
+  if (bytes > STORED_RECORD_MAX) {
+    warnings.push("Payload is " + bytes + " bytes. The manual says the node stores only the first " + STORED_RECORD_MAX + " bytes of each record, so the stored-record check (AT+PLDTA) cannot confirm the whole payload; check its length in The Things Stack Live data instead.");
+  }
   profile.sensors.forEach(function (s) {
     if (!CATALOG[s.model].verified) { warnings.push("Address " + s.address + ": " + CATALOG[s.model].label + " is not bench-verified."); }
     var expectedValues = CATALOG[s.model].returns.length;
@@ -320,7 +333,7 @@ function sampleUplink(sensors) {
   var parts = ["0E 2E 01"];
   var byAddr = {};
   sensors.forEach(function (s) { byAddr[s.address] = s; });
-  for (var a = 1; a <= 6; a++) { if (byAddr[a]) { parts.push(CATALOG[byAddr[a].model].sampleHex); } }
+  for (var a = 1; a <= maxAddress(); a++) { if (byAddr[a]) { parts.push(CATALOG[byAddr[a].model].sampleHex); } }
   return parts.join(" ");
 }
 
@@ -379,7 +392,8 @@ function typeBlock(n, m, needsReadField) {
 
 // Returns { text, config, types: {modelKey: number}, changes: [text], added: [{number, label, fields}] }.
 function buildFormatter(sensors) {
-  var cfg = [0, 0, 0, 0, 0, 0], types = {}, added = [], next = 6;
+  var cfg = [], types = {}, added = [], next = 6;
+  for (var c0 = 0; c0 < maxAddress(); c0++) { cfg.push(0); }
   var sorted = sensors.slice().sort(function (a, b) { return a.address - b.address; });
   sorted.forEach(function (s) {
     var m = CATALOG[s.model];
@@ -908,7 +922,7 @@ async function probeAddress(client, address, timeoutMs, idTimeoutMs, knownId) {
 // serial must answer at `to`. If something still answers at `from`, a second sensor shares that address.
 async function readdressSensor(client, from, to, idTimeoutMs, timeoutMs, o) {
   o = o || {};   // before: id already read at `from` (skips one identify); skipFreeCheck: `to` is known to be empty; checkOld: look for a second sensor at `from` (default true)
-  if (!(to >= 0 && to <= 9) || to % 1 !== 0) { return { ok: false, note: "The new address must be 0-9 (0 = factory default; the config uses 1-6)." }; }
+  if (!(to >= 0 && to <= 9) || to % 1 !== 0) { return { ok: false, note: "The new address must be 0-9 (0 = factory default; the config uses 1-" + maxAddress() + ")." }; }
   if (from === to) { return { ok: false, note: "The sensor is already at address " + to + "." }; }
   var before = o.before || null;
   if (!before) {
@@ -980,7 +994,7 @@ function sensorsFromDetection(results) {
   var sensors = [];
   results.forEach(function (r) {
     if (!r.present || !r.catalogModel || !r.mode) { return; }
-    if (!(r.address >= 1 && r.address <= 6)) { return; }   // formatter supports 1-6; others need re-addressing
+    if (!(r.address >= 1 && r.address <= maxAddress())) { return; }   // outside the master formatter's addresses: needs re-addressing
     sensors.push({ address: r.address, model: r.catalogModel, mode: r.mode, serial: r.id.serial, ttt: r.ttt, values: r.values });
   });
   return sensors;
@@ -1083,7 +1097,7 @@ if (typeof module !== "undefined") {
     pushCommands: pushCommands, isEmptyReply: isEmptyReply, slotName: slotName, sleep: sleep, setFormatterTemplate: function (t) { FORMATTER_TEMPLATE = t; },
     readFirmware: readFirmware, parseVersion: parseVersion, versionAtLeast: versionAtLeast,
     parseId: parseId, probeAddress: probeAddress, detectSensors: detectSensors, parseAddressList: parseAddressList,
-    sensorsFromDetection: sensorsFromDetection, isRadioNoise: isRadioNoise, findCatalogModel: findCatalogModel, testRead: testRead, readdressSensor: readdressSensor, identifyAddress: identifyAddress, draftFromModel: draftFromModel, blankDraft: blankDraft,
+    sensorsFromDetection: sensorsFromDetection, maxAddress: maxAddress, STORED_RECORD_MAX: STORED_RECORD_MAX, isRadioNoise: isRadioNoise, findCatalogModel: findCatalogModel, testRead: testRead, readdressSensor: readdressSensor, identifyAddress: identifyAddress, draftFromModel: draftFromModel, blankDraft: blankDraft,
     parseValues: parseValues, proposeModel: proposeModel, addReading: addReading, checkModel: checkModel, registerModel: registerModel,
     exportModels: exportModels, payloadLayout: payloadLayout, deploymentCsv: deploymentCsv, deploymentSheet: deploymentSheet, configId: configId, importModels: importModels, encodeValues: encodeValues, generateFormatter: generateFormatter, buildFormatter: buildFormatter
   };

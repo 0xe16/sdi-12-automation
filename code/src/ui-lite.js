@@ -200,15 +200,15 @@
     scanRes.forEach(function (r) { if (r.present && r.id && r.id.model === d.idModel) { r.catalogModel = key; } });
     var entry = { address: d.address, model: key, mode: d.mode, serial: d.serial, ttt: d.ttt, values: d.fields.length };
     var added = false;
-    if (d.address >= 1 && d.address <= 6) { putSensor(entry); added = true; }
+    if (d.address >= 1 && d.address <= maxAddress()) { putSensor(entry); added = true; }
     closeLearn(); renderModels(); renderScanBox(); refresh();
-    msg("scanMsg", "ok", "Saved model " + key + " (DATACONV " + CATALOG[key].dataconv + ", " + CATALOG[key].bytes + " bytes)" + (added ? " and added the sensor at " + d.address + "." : ". Give the sensor an address in 1-6 to use it.") + " Sensors of this model are now recognized.");
+    msg("scanMsg", "ok", "Saved model " + key + " (DATACONV " + CATALOG[key].dataconv + ", " + CATALOG[key].bytes + " bytes)" + (added ? " and added the sensor at " + d.address + "." : ". Give the sensor an address in 1-" + maxAddress() + " to use it.") + " Sensors of this model are now recognized.");
   });
 
   // ---- Sensor table (= the config's sensor list) ----
   function freeAddresses() {
     var used = {}; profile.sensors.forEach(function (s) { used[s.address] = true; });
-    var out = []; for (var a = 1; a <= 6; a++) { if (!used[a]) { out.push(a); } }
+    var out = []; for (var a = 1; a <= maxAddress(); a++) { if (!used[a]) { out.push(a); } }
     return out;
   }
   function renderSensors() {
@@ -424,7 +424,7 @@
         tdL.appendChild(lb);
       }
       tr.appendChild(tdL);
-      if (r.address < 1 || r.address > 6 || !r.catalogModel || !r.mode) { tr.style.opacity = r.catalogModel || !r.mode ? ".6" : "1"; }
+      if (r.address < 1 || r.address > maxAddress() || !r.catalogModel || !r.mode) { tr.style.opacity = r.catalogModel || !r.mode ? ".6" : "1"; }
       tb.appendChild(tr);
     });
     updateButtons();
@@ -460,7 +460,7 @@
       scanRes = res; renderScanBox();
       var notes = [];
       found.forEach(function (r) {
-        if (r.address < 1 || r.address > 6) { notes.push(r.address + ": " + r.id.serial + " is outside 1-6, use Address new sensor"); }
+        if (r.address < 1 || r.address > maxAddress()) { notes.push(r.address + ": " + r.id.serial + " is outside 1-" + maxAddress() + ", use Address new sensor"); }
         else if (!r.catalogModel) { notes.push(r.address + ": " + r.id.model + " not in catalog" + (r.mode ? ", press Learn" : " and unreadable, skipped")); }
         else if (!r.mode) { notes.push(r.address + ": no read mode worked, skipped"); }
       });
@@ -478,7 +478,7 @@
   function commissionNext() {
     if (busy || !client) { return; }
     var free = freeAddresses();
-    if (free.length === 0) { msg("scanMsg", "bad", "All addresses 1-6 are in the table."); return; }
+    if (free.length === 0) { msg("scanMsg", "bad", "All addresses 1-" + maxAddress() + " are in the table."); return; }
     var pick = $("nextAddr").value;
     var cands = pick === "auto" ? free : [parseInt(pick, 10)];
     busy = true; updateButtons(); applyOpts();

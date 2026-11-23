@@ -62,7 +62,7 @@ test("all-sequential config has no start slots and no wait slot", function () {
 test("validation: duplicate address, out-of-range address, empty list", function () {
   assert.ok(core.generateConfig({ tdcMinutes: 20, warmupMs: 0, sensors: [
     { address: 1, model: "solyx14", mode: "concurrent" }, { address: 1, model: "solyx14", mode: "concurrent" }] }).errors.length > 0);
-  assert.ok(core.generateConfig({ tdcMinutes: 20, warmupMs: 0, sensors: [{ address: 7, model: "solyx14", mode: "concurrent" }] }).errors.length > 0);
+  assert.ok(core.generateConfig({ tdcMinutes: 20, warmupMs: 0, sensors: [{ address: 10, model: "solyx14", mode: "concurrent" }] }).errors.length > 0);
   assert.ok(core.generateConfig({ tdcMinutes: 20, warmupMs: 0, sensors: [] }).errors.length > 0);
 });
 
@@ -78,7 +78,7 @@ test("six concurrent sensors use 12 slots and 51 bytes (within limits)", functio
 test("generated formatter sets SENSOR_CONFIG and decodes the sample uplink", function () {
   var c = core.generateConfig({ tdcMinutes: 20, warmupMs: 5000, sensors: [
     { address: 1, model: "solyx14", mode: "concurrent" }, { address: 3, model: "solyx14", mode: "concurrent" }] });
-  assert.ok(/var SENSOR_CONFIG = \[6, 0, 6, 0, 0, 0\];/.test(c.formatter));
+  assert.ok(/var SENSOR_CONFIG = \[6, 0, 6, 0, 0, 0, 0, 0, 0\];/.test(c.formatter));
   var decodeUplink = new Function(c.formatter + "; return decodeUplink;")();
   var bytes = c.sampleUplink.split(" ").map(function (h) { return parseInt(h, 16); });
   assert.strictEqual(bytes.length, 3 + 16);
@@ -162,10 +162,10 @@ test("parseAddressList handles ranges, lists and junk", function () {
   assert.deepStrictEqual(core.parseAddressList("x,10"), []);
 });
 
-test("sensorsFromDetection skips addresses outside 1-6 (need re-addressing)", function () {
+test("sensorsFromDetection skips address 0 (needs re-addressing); 1-9 are usable", function () {
   var id = { serial: "S" };
-  var r = [0, 1, 7].map(function (a) { return { address: a, present: true, catalogModel: "solyx14", mode: "concurrent", id: id, ttt: 1, values: 3 }; });
-  assert.deepStrictEqual(core.sensorsFromDetection(r).map(function (s) { return s.address; }), [1]);
+  var r = [0, 1, 9].map(function (a) { return { address: a, present: true, catalogModel: "solyx14", mode: "concurrent", id: id, ttt: 1, values: 3 }; });
+  assert.deepStrictEqual(core.sensorsFromDetection(r).map(function (s) { return s.address; }), [1, 9]);
 });
 
 test("parseId splits the real ID reply from the bench", function () {
@@ -401,7 +401,7 @@ test("learn: a TER12-like sensor becomes a model, config and formatter decode it
   assert.deepStrictEqual(g.errors, []);
   assert.ok(g.commands.indexOf("AT+DATACONV4=1,2+2,2+3,2") > -1, g.commands.join("\n"));
   assert.strictEqual(g.budget.bytes, 3 + 8 + 6);
-  assert.ok(/var SENSOR_CONFIG = \[6, 0, 0, 0, 7, 0\];/.test(g.formatter), "solyx = added type 6, TER12 = added type 7");
+  assert.ok(/var SENSOR_CONFIG = \[6, 0, 0, 0, 7, 0, 0, 0, 0\];/.test(g.formatter), "solyx = added type 6, TER12 = added type 7");
   assert.deepStrictEqual(g.formatterInfo.added.map(function (a) { return a.number + ":" + a.model; }), ["6:solyx14", "7:TER12"]);
   var out = runFormatter(g.formatter, hexBytes(g.sampleUplink));
   assert.strictEqual(out.data.TEROS12_5_VWC_raw, 1812);
@@ -481,9 +481,9 @@ test("node formatter = the master with only SENSOR_CONFIG changed (plus added ty
   lines.forEach(function (l) { var i = text.indexOf(l, pos); assert.ok(i >= 0, "missing master line: " + l); pos = i + l.length; });
   assert.deepStrictEqual(g.formatterInfo.changes.length, 3);
   assert.ok(g.formatterInfo.changes.some(function (c) { return /BatV/.test(c); }));
-  assert.ok(/\[4, 4, 4, 0, 0, 0\] -> \[6, 6, 6, 0, 0, 0\]/.test(g.formatterInfo.changes[0]));
+  assert.ok(/\[4, 4, 4, 0, 0, 0, 0, 0, 0\] -> \[6, 6, 6, 0, 0, 0, 0, 0, 0\]/.test(g.formatterInfo.changes[0]));
   // Added type 6 decodes exactly like the table-driven type 6 used before (battery compared with the flag cleared).
-  var old = fs2.readFileSync(__dirname + "/src/formatter-template.js", "utf8").replace(/var SENSOR_CONFIG = \[[^\]]*\];/, "var SENSOR_CONFIG = [6, 6, 6, 0, 0, 0];");
+  var old = fs2.readFileSync(__dirname + "/src/formatter-template.js", "utf8").replace(/var SENSOR_CONFIG = \[[^\]]*\];/, "var SENSOR_CONFIG = [6, 6, 6, 0, 0, 0, 0, 0, 0];");
   var flagged = runFormatter(text, [0x8E, 0x2E, 0x01]);
   assert.strictEqual(flagged.data.BatV, 3.63, "interrupt bit masked");
   for (var k = 0; k < 500; k++) {
@@ -502,7 +502,7 @@ test("a learned model identical to a master type reuses that number; 1- and 3-by
   d.fields[2].name = "bulk_EC_uS_cm"; d.fields[2].signed = false; d.fields[2].div = 1;
   var k = core.registerModel(d);
   var f = core.buildFormatter([{ address: 2, model: k, mode: "concurrent" }]);
-  assert.deepStrictEqual(f.config, [0, 2, 0, 0, 0, 0]);
+  assert.deepStrictEqual(f.config, [0, 2, 0, 0, 0, 0, 0, 0, 0]);
   assert.deepStrictEqual(f.added, []);
   var e = core.proposeModel({ address: 1, id: { model: "ODD", vendor: "V" }, ttt: 1, mode: "concurrent", data: "1-5+70000" });
   e.key = "ODD"; e.fields[0].name = "a"; e.fields[0].bytes = 1; e.fields[1].name = "b"; e.fields[1].bytes = 3; e.fields[1].signed = false;
@@ -608,4 +608,45 @@ test("fake node answers like the real one: version text, empty slots, blank line
   assert.ok(lines.indexOf("(blank line)") >= 0);
   assert.strictEqual((await client.command("AT+DATACONV9=?")).reply, "0,0");
   assert.strictEqual((await client.command("AT+DATACUT9=?")).reply, "0,0,0");
+});
+
+// ---- Wider net: the master formatter covers addresses 1-9; slots (15) are the other limit ----
+
+test("the address limit follows the master formatter's SENSOR_CONFIG (1-9)", function () {
+  assert.strictEqual(core.maxAddress(), 9);
+});
+
+test("nine sensors at addresses 1-9: all sequential fits (9 slots, 75 bytes), with the 55-byte storage warning", function () {
+  var s = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(function (a) { return { address: a, model: "solyx14", mode: "sequential" }; });
+  var c = core.generateConfig({ tdcMinutes: 20, warmupMs: 5000, sensors: s });
+  assert.deepStrictEqual(c.errors, []);
+  assert.deepStrictEqual(c.budget, { bytes: 75, limit: 242, slotsUsed: 9, slotLimit: 15 });
+  assert.ok(c.warnings.some(function (w) { return /55 bytes/.test(w); }));
+  assert.ok(/var SENSOR_CONFIG = \[6, 6, 6, 6, 6, 6, 6, 6, 6\];/.test(c.formatter));
+  // The formatter decodes all nine, address 9 included.
+  var bytes = [0x0E, 0x2E, 0x01];
+  for (var i = 0; i < 9; i++) { bytes.push(0x00, 0x77, 0x00, 0xCD, 0x00, 0x10, 0x00, 0x00); }
+  var out = runFormatter(c.formatter, bytes);
+  assert.deepStrictEqual(out.warnings, []);
+  assert.strictEqual(out.data.SOLYX14_9_temperature_C, 20.5);
+  assert.strictEqual(out.data.SOLYX14_1_dielectric_permittivity, 1.19);
+});
+
+test("slots are the limit for concurrent sensors: 7 fit (14 slots), 8 do not (16); mixed 6 C! + 3 M! fits (15)", function () {
+  function cfg(modes) { return core.generateConfig({ tdcMinutes: 20, warmupMs: 5000, sensors: modes.map(function (m, i) { return { address: i + 1, model: "solyx14", mode: m }; }) }); }
+  var c7 = cfg(["concurrent", "concurrent", "concurrent", "concurrent", "concurrent", "concurrent", "concurrent"]);
+  assert.deepStrictEqual(c7.errors, []);
+  assert.strictEqual(c7.budget.slotsUsed, 14);
+  var c8 = cfg(["concurrent", "concurrent", "concurrent", "concurrent", "concurrent", "concurrent", "concurrent", "concurrent"]);
+  assert.ok(c8.errors.some(function (e) { return /16 command slots/.test(e); }), JSON.stringify(c8.errors));
+  var mixed = cfg(["concurrent", "concurrent", "concurrent", "concurrent", "concurrent", "concurrent", "sequential", "sequential", "sequential"]);
+  assert.deepStrictEqual(mixed.errors, []);
+  assert.strictEqual(mixed.budget.slotsUsed, 15);
+});
+
+test("up to 6 Solyx sensors stay within the 55-byte stored record: no storage warning", function () {
+  var s = [1, 2, 3, 4, 5, 6].map(function (a) { return { address: a, model: "solyx14", mode: "concurrent" }; });
+  var c = core.generateConfig({ tdcMinutes: 20, warmupMs: 5000, sensors: s });
+  assert.strictEqual(c.budget.bytes, 51);
+  assert.ok(!c.warnings.some(function (w) { return /55 bytes/.test(w); }));
 });

@@ -178,7 +178,7 @@ var playwright = require("playwright");
     assert.ok(/T12-00024895/.test(rows), rows);
     var f = await page.inputValue("#formatterText");
     assert.ok(/else if \(sensorType === 7 && ptr \+ 6 <= dataBytes.length\)/.test(f), "formatter has the learned type as a master-style block");
-    assert.ok(/SENSOR_CONFIG = \[[0-9, ]*, 7, [0-9]\]/.test(f), f.slice(0, 400));
+    assert.ok(/SENSOR_CONFIG = \[[0-9], [0-9], [0-9], [0-9], 7, [0-9], [0-9], [0-9], [0-9]\]/.test(f), f.slice(0, 400));
     assert.ok(/AT\+DATACONV\w=1,2\+2,2\+3,2\n/.test(await page.textContent("#cmdList") + "\n"));
     var lib = await page.evaluate(function () { return JSON.parse(localStorage.getItem("sdi12.models") || "{}"); });
     assert.ok(lib.TER12 && lib.TER12.fields.length === 3);

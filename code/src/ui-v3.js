@@ -254,14 +254,14 @@
     if (force && c.errors.length) { logLine("!", "Force-saved model " + key + " despite: " + c.errors.join(" | ")); }
     scanRes.forEach(function (r) { if (r.present && r.id && d.idModel && r.id.model === d.idModel) { r.catalogModel = key; if (!r.mode) { r.mode = "concurrent"; r.ttt = d.ttt; r.values = d.fields.filter(function (f) { return !f.pad; }).length; } } });
     var added = false;
-    if (!d.manual && d.address >= 1 && d.address <= 6) {
+    if (!d.manual && d.address >= 1 && d.address <= maxAddress()) {
       putSensor({ address: d.address, model: key, mode: d.mode, serial: d.serial, ttt: d.ttt, values: d.fields.filter(function (f) { return !f.pad; }).length });
       added = true;
     }
     closeLearn(); renderModels(); renderScanBox(); renderSensors(); refresh();
     var m = CATALOG[key];
     msg("scanMsg", force && c.errors.length ? "warn" : "ok", (d.editing ? "Updated" : "Saved") + " model " + key + " (DATACONV " + m.dataconv + ", " + m.bytes + " bytes)" +
-      (added ? " and added the sensor at " + d.address + "." : (!d.manual && d.address !== undefined ? ". Give the sensor an address in 1-6 to use it." : ".")) +
+      (added ? " and added the sensor at " + d.address + "." : (!d.manual && d.address !== undefined ? ". Give the sensor an address in 1-" + maxAddress() + " to use it." : ".")) +
       (d.idModel ? " Sensors reporting " + d.idModel + " are now recognized." : ""));
   }
   $("learnSave").addEventListener("click", function () { saveDraft(false); });
@@ -270,7 +270,7 @@
   // ---- Sensor table (= the config's sensor list) ----
   function freeAddresses() {
     var used = {}; profile.sensors.forEach(function (s) { used[s.address] = true; });
-    var out = []; for (var a = 1; a <= 6; a++) { if (!used[a]) { out.push(a); } }
+    var out = []; for (var a = 1; a <= maxAddress(); a++) { if (!used[a]) { out.push(a); } }
     return out;
   }
   function modelSelect(current, onChange) {
@@ -338,7 +338,7 @@
   }
   $("addSensor").addEventListener("click", function () {
     var free = freeAddresses();
-    if (!free.length) { msg("scanMsg", "bad", "All addresses 1-6 are in the table."); return; }
+    if (!free.length) { msg("scanMsg", "bad", "All addresses 1-" + maxAddress() + " are in the table."); return; }
     var k = Object.keys(CATALOG)[0], m = CATALOG[k];
     profile.sensors.push({ address: free[0], model: k, mode: "concurrent", ttt: m.ttt, values: m.returns.length, manual: true });
     renderSensors(); refresh();
@@ -553,7 +553,7 @@
         tdL.appendChild(lb);
       }
       tr.appendChild(tdL);
-      if (r.address < 1 || r.address > 6 || !r.catalogModel || !r.mode) { tr.style.opacity = r.catalogModel || !r.mode ? ".75" : "1"; }
+      if (r.address < 1 || r.address > maxAddress() || !r.catalogModel || !r.mode) { tr.style.opacity = r.catalogModel || !r.mode ? ".75" : "1"; }
       tb.appendChild(tr);
     });
     updateButtons();
@@ -606,7 +606,7 @@
       scanRes = res; renderScanBox();
       var notes = [];
       found.forEach(function (r) {
-        if (r.address < 1 || r.address > 6) { notes.push(r.address + ": " + r.id.serial + " is outside 1-6, set its address"); }
+        if (r.address < 1 || r.address > maxAddress()) { notes.push(r.address + ": " + r.id.serial + " is outside 1-" + maxAddress() + ", set its address"); }
         else if (!r.catalogModel) { notes.push(r.address + ": " + r.id.model + " not in catalog, press Learn"); }
         else if (!r.mode) { notes.push(r.address + ": no read mode worked, skipped"); }
       });
@@ -625,7 +625,7 @@
   function commissionNext() {
     if (busy || !client) { return; }
     var free = freeAddresses();
-    if (free.length === 0) { msg("scanMsg", "bad", "All addresses 1-6 are in the table."); return; }
+    if (free.length === 0) { msg("scanMsg", "bad", "All addresses 1-" + maxAddress() + " are in the table."); return; }
     var pick = $("nextAddr").value;
     var cands = pick === "auto" ? free : [parseInt(pick, 10)];
     busy = true; updateButtons(); applyOpts();
@@ -699,7 +699,7 @@
         if (scanRow) { scanRow.address = to; scanRow.id = res.id; renderScanBox(); }
         if (inTable) {
           profile.sensors = profile.sensors.filter(function (s) { return s !== inTable; });
-          if (to >= 1 && to <= 6) {
+          if (to >= 1 && to <= maxAddress()) {
             if (q) { inTable.address = to; putSensor(inTable); }
             else {
               var fresh = await probeAddress(client, to, o.sensorTimeoutMs, o.idTimeoutMs, res.id);
@@ -708,7 +708,7 @@
             }
           } else { renderSensors(); refresh(); }
         } else { renderSensors(); }
-        var left = inTable && !(to >= 1 && to <= 6);
+        var left = inTable && !(to >= 1 && to <= maxAddress());
         msg("scanMsg", res.stillAtOld ? "warn" : "ok", res.serial + " now at " + to + (to === 0 ? " (factory default)" : "") + (left ? "; removed from the table" : "") +
           (res.quick ? " (sensor confirmed; not re-identified)" : "") + "." + (res.note ? " " + res.note : ""));
       } catch (e) { msg("scanMsg", "bad", "Address change stopped: " + e.message + (/Not connected/.test(e.message) ? " The sensor may already have its new address: reconnect and Scan bus." : "")); }

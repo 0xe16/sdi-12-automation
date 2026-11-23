@@ -8,7 +8,7 @@
  *
  * CONFIGURATION:
  * Edit SENSOR_CONFIG below to match the sensors connected to your Dragino node.
- * Each index corresponds to SDI-12 address 1–6. Use:
+ * Each index corresponds to SDI-12 address 1–9. Use:
  * 0 = Empty slot (no sensor)
  * 1 = HYDROS 21  → depth_mm (int16), temperature_C (int16/10), conductivity_uS_cm (uint32)
  * 2 = TEROS 12   → VWC_m3_m3 (uint16/1000), temperature_C (int16/10), bulk_EC_uS_cm (uint32)
@@ -25,10 +25,10 @@
  */
 
 // --- CONFIGURE YOUR SENSOR SETUP HERE ---
-// Define the sensor type for each SDI-12 address (1 through 6).
+// Define the sensor type for each SDI-12 address (1 through 9).
 // 0 = Empty, 1 = HYDROS 21, 2 = TEROS 12, 3 = TEROS 21, 4 = SOLYX 14 (8-byte), 5 = SOLYX 14 (6-byte compact)
-//    SDI-12 Address 1  2  3  4  5  6 ...
-var SENSOR_CONFIG = [4, 4, 4, 0, 0, 0];
+//    SDI-12 Address 1  2  3  4  5  6  7  8  9
+var SENSOR_CONFIG = [4, 4, 4, 0, 0, 0, 0, 0, 0];
 
 // --- CONFIGURE YOUR PAYLOAD MODE ---
 // "MULTIPLEXED" =  AT+DATAUP=0 // One long payload with all sensors combined sequentially

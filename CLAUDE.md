@@ -75,6 +75,7 @@ Full node reference: `reference/sdi12-lb-node-reference.md`. Real console transc
 
 **Config and push**
 - Interval and 12 V warm-up. Generated AT commands, payload byte budget (max 242 at DR3), 15 command slots.
+- Up to 9 sensors, at addresses 1–9 (the master formatter's `SENSOR_CONFIG` has 9 entries; the tool takes its address limit from the master). Slots are the other limit: a concurrent sensor uses 2 slots and a sequential one 1, so 7 all-concurrent, 9 all-sequential, or a mix such as 6 C! + 3 M! (15 slots). A payload over 55 bytes gets a warning (see Known issues).
 - Read + diff against the node (finds leftover slots), Push + verify (read back all 51 settings), Verify only.
 - Config ID: an 8-hex-character fingerprint (hash) of the generated AT commands. Same commands = same ID. Used to match a node to its paperwork. It is one-way; configs are saved as files.
 - Save file / Load file (JSON: sensors, interval, warm-up, models used, node name, site, config ID).
@@ -86,7 +87,7 @@ Full node reference: `reference/sdi12-lb-node-reference.md`. Real console transc
 - No keys or PINs in any export.
 
 **Payload formatter rules**
-- The lab keeps its **own master formatter** (`formatter-master.js`). Each node gets a copy with minimal edits: the `SENSOR_CONFIG` line; a new type (6, 7, …) written in the master's own style only for models the master does not already decode (exact field match reuses the master's type number); and the **battery fix** (`& 0x7FFF` so the interrupt bit is not counted as voltage). Every master line is kept in order (tested).
+- The lab keeps its **own master formatter** (`formatter-master.js`), widened on 2026-11-23 from addresses 1–6 to 1–9 (only the `SENSOR_CONFIG` line and its comments changed; the decoding loop already followed the array length). Each node gets a copy with minimal edits: the `SENSOR_CONFIG` line; a new type (6, 7, …) written in the master's own style only for models the master does not already decode (exact field match reuses the master's type number); and the **battery fix** (`& 0x7FFF` so the interrupt bit is not counted as voltage). Every master line is kept in order (tested).
 - Output field names: `PREFIX_address_field` when the node has more than one sensor, otherwise just `field`. These become ThingsBoard keys, so names must not drift.
 
 **Console**
@@ -123,14 +124,14 @@ Payload (FPort 2, 27 bytes): BAT(2, top bit = interrupt flag, mask 0x7FFF) + VER
 - An absent sensor address answers "OK" after ~6 s with no data (not a timeout). Each identify takes ~6 s, each C! test ~10 s. Setting queries answer in ~0.2 s.
 - `AT+CFGDEV=?!,0` is unreliable with several sensors on the wire (returns one address).
 - Firmware v1.3.0+ is needed for `DATACONV` and `sendD0=2`.
-- Console format: sensor commands echo, print `RETURN DATA:`, the reply, then `OK`. A blank line comes before most OKs. Unsolicited LoRa lines (`UpLinkCounter`, `TX on freq`, `txDone`, …) can arrive at any time and are not replies.
+- Console format: sensor commands echo, print `RETURN DATA:`, the reply, then `OK`. A blank line comes before most OKs. Unsolicited LoRa lines (`***** UpLinkCounter= n *****`, `TX/RX on freq`, `txDone`, `rxTimeout`, …) can arrive in the middle of any reply, including right after the button press that starts Bluetooth. The AT client drops them from replies (`isRadioNoise`) and the console still shows them. The fake node can print them (`radioNoiseEvery`).
 
 ## Known issues and unknowns
 
 - **Bluetooth drops** after a few minutes. Dragino documents a 60 s no-activity shutdown, but observed drops don't fit cleanly (one session survived 6 idle minutes; another dropped right after a sensor command). A keep-alive and drop diagnostics were proposed, not built.
 - Untested on hardware: negative-number encoding in `DATACONV` (formatter assumes two's complement), M! sensors in a pushed config, `ATZ` reset, quick-mode address change on the real node, a real non-Solyx sensor through Learn.
 - Whether Solyx 14 prints a fixed number of decimals at high permittivity (wet soil / water). If not, the divisor changes with conditions.
-- The manual says stored records are cut at 55 bytes (sections 2.9.5–2.9.6). If true on v1.3.2, the forced-uplink check can only confirm payloads up to 55 bytes (6 Solyx sensors).
+- The manual says stored records are cut at 55 bytes (sections 2.9.5–2.9.6). If true on v1.3.2, the forced-uplink check can only confirm payloads up to 55 bytes (6 Solyx sensors); the generator warns above that.
 - The manual says SDI-12 debug commands uplink their reply on FPort 100; unknown whether `AT+CFGDEV` does.
 - Settings outside the 51 read back today can change the payload: `AT+EXT` (adds up to 8 bytes after PAYVER), `AT+INTMOD` (interrupt uplinks), `AT+PAYVER`.
 - Which JavaScript version The Things Stack's formatter engine supports.
@@ -141,7 +142,8 @@ Payload (FPort 2, 27 bytes): BAT(2, top bit = interrupt flag, mask 0x7FFF) + VER
 ## Deferred (keep a note, do not build yet)
 
 - Characterize each sensor type (C! support, ttt, value count, warm-up, current). Only Solyx 14 is verified. Hydros 21 byte-count question open. Solyx 14: start reply says 4 values but D0 returns 3; a fourth may live in D1 (untested). The padding slot stays for now.
-- Sensors per 12 V rail and battery-life model (12 V rail 100 mA; 15 command slots; concurrent pattern uses 2 slots per sensor, so max 7 sensors).
+- Sensors per 12 V rail and battery-life model (12 V rail 100 mA). With up to 9 sensors allowed, the rail current is not checked yet.
+- More than 9 sensors would need letter addresses (SDI-12 allows A–Z, a–z): master formatter, re-addressing and node support all untested.
 - Range policy: SF7 (DR3) needs a good link; the fallback would be `AT+DATAUP=1` plus a decoder that reassembles pieces.
 - Firmware OTA.
 

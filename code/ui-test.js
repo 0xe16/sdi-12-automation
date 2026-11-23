@@ -28,7 +28,7 @@ var playwright = require("playwright");
 
   await check("formatter text is generated with the right SENSOR_CONFIG", async function () {
     var f = await page.inputValue("#formatterText");
-    assert.ok(/var SENSOR_CONFIG = \[6, 6, 6, 0, 0, 0\];/.test(f));
+    assert.ok(/var SENSOR_CONFIG = \[6, 6, 6, 0, 0, 0, 0, 0, 0\];/.test(f));
   });
 
   await check("changing a sensor to sequential updates the slots", async function () {
@@ -165,13 +165,13 @@ var playwright = require("playwright");
     await page.click("#connect");
     await page.waitForFunction(function () { return /addresses answered/.test(document.getElementById("scanBanner").textContent); }, null, { timeout: 60000 });
     var rows = await page.textContent("#detectRows");
-    assert.ok(rows.indexOf("SX14000000999") > -1 && rows.indexOf("outside 1-6") > -1, rows);
+    assert.ok(rows.indexOf("SX14000000999") > -1 && rows.indexOf("outside 1-9") > -1, rows);
     var opts = await page.$$eval("#detectRows select.newAddr option", function (os) { return os.map(function (o) { return o.value; }); });
-    assert.deepStrictEqual(opts, ["4", "6"]);
+    assert.deepStrictEqual(opts, ["4", "6", "7", "8", "9"]);
     await page.click("#detectRows button.chgAddr");
     await page.waitForFunction(function () { return /is now at address 4/.test(document.getElementById("scanBanner").textContent); }, null, { timeout: 30000 });
     var after = await page.textContent("#detectRows");
-    assert.ok(after.indexOf("outside 1-6") === -1, after);
+    assert.ok(after.indexOf("outside 1-9") === -1, after);
     assert.ok(await page.$("#detectRows button.chgAddr") === null);
     await page.click("#useDetected");
     var profile = await page.textContent("#sensorRows");

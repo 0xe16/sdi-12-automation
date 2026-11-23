@@ -123,7 +123,7 @@
       var tr = el("tr");
       var tdA = el("td");
       var selA = el("select");
-      for (var a = 1; a <= 6; a++) { var o = el("option", { value: a }, String(a)); if (a === s.address) { o.selected = true; } selA.appendChild(o); }
+      for (var a = 1; a <= maxAddress(); a++) { var o = el("option", { value: a }, String(a)); if (a === s.address) { o.selected = true; } selA.appendChild(o); }
       selA.addEventListener("change", function () {
         s.address = parseInt(selA.value, 10);
         delete s.serial; delete s.ttt; delete s.values;   // what we detected belonged to the old address
@@ -163,13 +163,13 @@
       tr.appendChild(tdA); tr.appendChild(tdM); tr.appendChild(tdR); tr.appendChild(tdD); tr.appendChild(tdX);
       tbody.appendChild(tr);
     });
-    $("addSensor").disabled = profile.sensors.length >= 6;
+    $("addSensor").disabled = profile.sensors.length >= maxAddress();
   }
 
   $("addSensor").addEventListener("click", function () {
     var used = {};
     profile.sensors.forEach(function (s) { used[s.address] = true; });
-    for (var a = 1; a <= 6; a++) {
+    for (var a = 1; a <= maxAddress(); a++) {
       if (!used[a]) { profile.sensors.push({ address: a, model: "solyx14", mode: "concurrent" }); break; }
     }
     renderSensors(); refresh();
@@ -443,8 +443,8 @@
           if (r.catalogModel && r.values !== CATALOG[r.catalogModel].returns.length) { details.push("catalog expects " + CATALOG[r.catalogModel].returns.length); }
         }
       }
-      var outside = r.present && !(r.address >= 1 && r.address <= 6);
-      if (outside) { details.push("address " + r.address + " is outside 1-6, so it cannot be used until it is changed"); }
+      var outside = r.present && !(r.address >= 1 && r.address <= maxAddress());
+      if (outside) { details.push("address " + r.address + " is outside 1-" + maxAddress() + ", so it cannot be used until it is changed"); }
       tr.appendChild(el("td", null, found));
       tr.appendChild(el("td", null, mode));
       tr.appendChild(el("td", { "class": "hint" }, details.join("; ") || "-"));
@@ -452,8 +452,8 @@
       if (outside) {
         var taken = {}; results.forEach(function (x) { if (x.present) { taken[x.address] = true; } });
         var sel = el("select", { "class": "newAddr" });
-        for (var na = 1; na <= 6; na++) { if (!taken[na]) { sel.appendChild(el("option", { value: String(na) }, String(na))); } }
-        if (sel.children.length === 0) { act.appendChild(el("span", { "class": "hint" }, "No free address in 1-6.")); }
+        for (var na = 1; na <= maxAddress(); na++) { if (!taken[na]) { sel.appendChild(el("option", { value: String(na) }, String(na))); } }
+        if (sel.children.length === 0) { act.appendChild(el("span", { "class": "hint" }, "No free address in 1-" + maxAddress() + ".")); }
         else {
           var btn = el("button", { "class": "chgAddr" }, "Change address");
           btn.addEventListener("click", function () { changeAddress(r.address, parseInt(sel.value, 10)); });
