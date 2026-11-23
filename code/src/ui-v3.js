@@ -519,7 +519,8 @@
     catch (e) { msg("cfgMsg", "bad", e.message); }
     finally { busy = false; $("prog").hidden = true; $("scanProg").hidden = true; updateButtons(); }
   }
-  function connStatus() { return (transport instanceof FakeNode ? "Connected (fake node)." : "Connected (BLE).") + fwText; }
+  // After a dropped link the client is gone: never report "Connected" again (a scan finishing after the drop calls this).
+  function connStatus() { if (!client) { return "Disconnected."; } return (transport instanceof FakeNode ? "Connected (fake node)." : "Connected (BLE).") + fwText; }
 
   // ---- Quick mode ----
   function quick() { return $("quickMode").checked; }

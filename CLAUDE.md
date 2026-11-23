@@ -50,12 +50,15 @@ Full node reference: `reference/sdi12-lb-node-reference.md`. Real console transc
 | `code/serve.js` | Builds, then serves `code/dist/` on localhost (no GitHub, no installs): the same page and offline service worker that Pages would publish. |
 | `code/tests-core.js` | 58 Node tests for core.js (`node tests-core.js`). |
 | `code/ui-test*.js` | Headless-Chrome tests with Playwright against the fake node (`NODE_PATH=<playwright install> node ui-test-v3.js`). |
+| `code/ui-test-parity.js` | **Feature parity suite** (43 checks): one check per item in the checklist below, run against v3 (the Advanced tab), each from a fresh page. Bluetooth items use a pretend Web Bluetooth device that wraps the fake node, so the real `ble.js` code runs (name filter, 20-byte packets, chunk size and delay, link drops). **Must stay green through any restructuring.** Formatter rules are covered by `tests-core.js`. |
 
 **Run:** `node build.js`, then open `sdi12-node-setup-v3.html` in Chrome or Edge (or `node serve.js` to run the Pages version, offline mode included, at http://localhost:8080/ without GitHub). Choose "Fake" to use the built-in simulated node (PIN 123456 if "PIN" is ticked; "sensor at 0" adds a new unaddressed sensor). Everything except real Bluetooth can be exercised without hardware.
 
 **Tested on the real node:** Bluetooth connect, PIN, firmware read, config read, scan, push + read-back, re-addressing. **Not yet tested on the real node:** PIN-first unlock, reset to 0, Learn, exports, quick mode, forced uplink check, M! (sequential) sensors in a pushed config.
 
 ## Feature parity checklist (all must survive)
+
+Each item below has a check in `code/ui-test-parity.js` (named `[Section] item`), except the formatter rules (in `tests-core.js`) and what needs hardware (real phones/laptops, the ~24 s timing).
 
 **Connection**
 - Web Bluetooth (Chrome/Edge desktop + Android). Optional device-name prefix filter (remembered). The BLE name is the node's DevEUI.
