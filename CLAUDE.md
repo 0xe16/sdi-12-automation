@@ -45,11 +45,12 @@ Full node reference: `reference/sdi12-lb-node-reference.md`. Real console transc
 | `code/src/page-v3.html` + `ui-v3.js` | **v3: the most complete version. Use this as the feature reference.** One dense three-panel page (Sensors / Config / Console). |
 | `code/src/page-lite.html` + `ui-lite.js` | Lite version (v3 minus the 2026-11-23 additions). |
 | `code/src/page.html` + `ui.js` | Original stepwise proof of concept (more explanation, fewer features). |
-| `code/build.js` | Inlines core + UI + formatter into single self-contained HTML files (`sdi12-node-setup-*.html`). |
+| `code/build.js` | Inlines core + UI + formatter into single self-contained HTML files (`sdi12-node-setup-*.html`), and builds the GitHub Pages site in `code/dist/`: v3 as `index.html` plus `sw.js` (offline service worker). Built files are not committed. |
+| `.github/workflows/pages.yml` | On push to `main`: core tests, build, publish `code/dist/` to GitHub Pages. One-time setup: repo Settings > Pages > Source: GitHub Actions. |
 | `code/tests-core.js` | 48 Node tests for core.js (`node tests-core.js`). |
 | `code/ui-test*.js` | Headless-Chrome tests with Playwright against the fake node (`NODE_PATH=<playwright install> node ui-test-v3.js`). |
 
-**Run:** `node build.js`, then open `sdi12-node-setup-v3.html` in Chrome or Edge. Choose "Fake" to use the built-in simulated node (PIN 123456 if "PIN" is ticked; "sensor at 0" adds a new unaddressed sensor). Everything except real Bluetooth can be exercised without hardware.
+**Run:** `node build.js`, then open `sdi12-node-setup-v3.html` in Chrome or Edge (or serve `code/dist/` on localhost to test the Pages site and offline mode). Choose "Fake" to use the built-in simulated node (PIN 123456 if "PIN" is ticked; "sensor at 0" adds a new unaddressed sensor). Everything except real Bluetooth can be exercised without hardware.
 
 **Tested on the real node:** Bluetooth connect, PIN, firmware read, config read, scan, push + read-back, re-addressing. **Not yet tested on the real node:** PIN-first unlock, reset to 0, Learn, exports, quick mode, forced uplink check, M! (sequential) sensors in a pushed config.
 
@@ -75,6 +76,7 @@ Full node reference: `reference/sdi12-lb-node-reference.md`. Real console transc
 
 **Config and push**
 - Interval and 12 V warm-up. Generated AT commands, payload byte budget (max 242 at DR3), 15 command slots.
+- When concurrent sensors need more than 15 slots, the config shows a suggestion (keep the slowest sensors on C!, switch the rest to M!) with an **Apply suggestion** button. Sensors already on M! are never moved to C!.
 - Up to 9 sensors, at addresses 1–9 (the master formatter's `SENSOR_CONFIG` has 9 entries; the tool takes its address limit from the master). Slots are the other limit: a concurrent sensor uses 2 slots and a sequential one 1, so 7 all-concurrent, 9 all-sequential, or a mix such as 6 C! + 3 M! (15 slots). A payload over 55 bytes gets a warning (see Known issues).
 - Read + diff against the node (finds leftover slots), Push + verify (read back all 51 settings), Verify only.
 - Config ID: an 8-hex-character fingerprint (hash) of the generated AT commands. Same commands = same ID. Used to match a node to its paperwork. It is one-way; configs are saved as files.
@@ -150,7 +152,7 @@ Payload (FPort 2, 27 bytes): BAT(2, top bit = interrupt flag, mask 0x7FFF) + VER
 ## Open decisions (ask me before building on these)
 
 1. **Who exactly are the new users** and how much should the interface explain? (e.g. a guided step-by-step wizard with plain language, plus an "Advanced" area with today's dense tools and console?)
-2. **How it's delivered:** single HTML file (today), a hosted HTTPS site (e.g. GitHub Pages) that also works offline, or an installable app? Hosting affects Web Bluetooth reliability and updates. (Earlier leaning: run locally on a laptop for field use, revisit hosting later.)
+2. ~~How it's delivered~~ **Decided 2026-11-23:** GitHub Pages: one page (`index.html`, the v3 single-file build) plus a small `sw.js` so it works offline after one online visit. The cached copy loads at once; a new version downloads in the background and shows on the next open. The single-file HTML still works from `file://`.
 3. **iPhone/iPad support:** needed for other labs? (Would require a native wrapper or a different transport.)
 4. **Other labs' setups:** other LoRaWAN regions (EU868 etc.), other network servers (ChirpStack, TTN Cloud), their own master formatter. Should the master formatter and sensor catalog be loadable per lab (e.g. a "lab pack" file)?
 5. **Sharing sensor models between labs:** export/import of learned models, or a shared catalog?

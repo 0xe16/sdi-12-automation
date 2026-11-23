@@ -260,21 +260,61 @@ function buildSlots(sensors) {
   return slots;
 }
 
+// When concurrent sensors need more slots than the node has (2 each vs 1 for sequential), suggest which to keep
+// concurrent: as many as fit (15 - number of sensors), longest ttt first (they save the most time), ties by address.
+// Only sensors currently set to concurrent are candidates: a sequential one may not support C!.
+// Returns null when nothing needs to change, else { modes: {address: mode}, concurrent, sequential, changed, slots, waitS, text }.
+function suggestModes(sensors) {
+  if (buildSlots(sensors).length <= SLOT_COUNT) { return null; }
+  var room = SLOT_COUNT - sensors.length;   // how many can be concurrent
+  if (room < 0) { return null; }             // too many sensors even at one slot each
+  var cands = sensors.filter(function (s) { return s.mode === "concurrent"; }).slice()
+    .sort(function (a, b) { return (sensorTtt(b) - sensorTtt(a)) || (a.address - b.address); });
+  var keep = {};
+  cands.slice(0, room).forEach(function (s) { keep[s.address] = true; });
+  var modes = {}, conc = [], seq = [], changed = [];
+  sensors.forEach(function (s) {
+    var m = keep[s.address] ? "concurrent" : "sequential";
+    modes[s.address] = m;
+    (m === "concurrent" ? conc : seq).push(s.address);
+    if (m !== s.mode) { changed.push(s.address); }
+  });
+  var num = function (a, b) { return a - b; };
+  conc.sort(num); seq.sort(num); changed.sort(num);
+  var after = sensors.map(function (s) { return { address: s.address, model: s.model, mode: modes[s.address], ttt: s.ttt }; });
+  var waitS = 0, concWait = 0;
+  after.forEach(function (s) {
+    if (s.mode === "concurrent") { concWait = Math.max(concWait, Math.ceil(sensorTtt(s)) + 1); }
+    else { waitS += Math.ceil(sensorTtt(s)) + 1; }
+  });
+  waitS += concWait;
+  var slots = buildSlots(after).length;
+  return {
+    modes: modes, concurrent: conc, sequential: seq, changed: changed, slots: slots, waitS: waitS,
+    text: "Only " + room + " of these sensors can be read at the same time (C!): each one needs 2 of the node's " + SLOT_COUNT +
+      " command slots. Suggested: switch address" + (changed.length > 1 ? "es " : " ") + changed.join(", ") + " to one at a time (M!)" +
+      (conc.length ? " and keep " + conc.join(", ") + " at the same time (C!), slowest sensors first" : "") +
+      ". That uses " + slots + " slots, and the sensors take about " + waitS + " s to read each time."
+  };
+}
+
 function generateConfig(profile) {
   var errors = validateProfile(profile);
   var warnings = [];
   if (errors.length > 0) { return { errors: errors, warnings: warnings }; }
 
   var slots = buildSlots(profile.sensors);
+  var suggestion = null;
   if (slots.length > SLOT_COUNT) {
     errors.push("This needs " + slots.length + " command slots but the node has " + SLOT_COUNT + ".");
+    suggestion = suggestModes(profile.sensors);
   }
   var bytes = HEADER_BYTES;
   profile.sensors.forEach(function (s) { bytes += CATALOG[s.model].bytes; });
   if (bytes > MAX_PAYLOAD_DR3) {
     errors.push("Payload would be " + bytes + " bytes; the DR3 limit is " + MAX_PAYLOAD_DR3 + ".");
   }
-  if (errors.length > 0) { return { errors: errors, warnings: warnings }; }
+  if (errors.length > 0) { return { errors: errors, warnings: warnings, suggestion: suggestion }; }
 
   if (bytes > STORED_RECORD_MAX) {
     warnings.push("Payload is " + bytes + " bytes. The manual says the node stores only the first " + STORED_RECORD_MAX + " bytes of each record, so the stored-record check (AT+PLDTA) cannot confirm the whole payload; check its length in The Things Stack Live data instead.");
@@ -1097,7 +1137,7 @@ if (typeof module !== "undefined") {
     pushCommands: pushCommands, isEmptyReply: isEmptyReply, slotName: slotName, sleep: sleep, setFormatterTemplate: function (t) { FORMATTER_TEMPLATE = t; },
     readFirmware: readFirmware, parseVersion: parseVersion, versionAtLeast: versionAtLeast,
     parseId: parseId, probeAddress: probeAddress, detectSensors: detectSensors, parseAddressList: parseAddressList,
-    sensorsFromDetection: sensorsFromDetection, maxAddress: maxAddress, STORED_RECORD_MAX: STORED_RECORD_MAX, isRadioNoise: isRadioNoise, findCatalogModel: findCatalogModel, testRead: testRead, readdressSensor: readdressSensor, identifyAddress: identifyAddress, draftFromModel: draftFromModel, blankDraft: blankDraft,
+    sensorsFromDetection: sensorsFromDetection, suggestModes: suggestModes, maxAddress: maxAddress, STORED_RECORD_MAX: STORED_RECORD_MAX, isRadioNoise: isRadioNoise, findCatalogModel: findCatalogModel, testRead: testRead, readdressSensor: readdressSensor, identifyAddress: identifyAddress, draftFromModel: draftFromModel, blankDraft: blankDraft,
     parseValues: parseValues, proposeModel: proposeModel, addReading: addReading, checkModel: checkModel, registerModel: registerModel,
     exportModels: exportModels, payloadLayout: payloadLayout, deploymentCsv: deploymentCsv, deploymentSheet: deploymentSheet, configId: configId, importModels: importModels, encodeValues: encodeValues, generateFormatter: generateFormatter, buildFormatter: buildFormatter
   };

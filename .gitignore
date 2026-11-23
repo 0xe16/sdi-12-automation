@@ -5,3 +5,5 @@ code/sdi12-node-setup-*.html
 .env*
 # Screenshots written by the ui-test scripts.
 code/shot-*.png
+# GitHub Pages output: built by the Pages workflow from `node code/build.js`.
+code/dist/

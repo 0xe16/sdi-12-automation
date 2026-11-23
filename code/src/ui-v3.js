@@ -353,6 +353,18 @@
     var eb = $("genErrors"); eb.textContent = "";
     if (gen.errors.length > 0) {
       gen.errors.forEach(function (e) { eb.appendChild(el("div", { "class": "msg bad" }, e)); });
+      if (gen.suggestion) {
+        var sg = gen.suggestion;
+        var box = el("div", { "class": "msg warn", id: "modeSuggestion" }, sg.text + " ");
+        var apply = el("button", { type: "button", id: "applySuggestion" }, "Apply suggestion");
+        apply.addEventListener("click", function () {
+          profile.sensors.forEach(function (s) { s.mode = sg.modes[s.address]; });
+          logLine("i", "Applied the read-mode suggestion: C! for " + (sg.concurrent.join(", ") || "none") + ", M! for " + sg.sequential.join(", ") + ".");
+          renderSensors(); refresh();
+        });
+        box.appendChild(apply);
+        eb.appendChild(box);
+      }
       $("genBody").hidden = true; updateButtons(); return;
     }
     $("genBody").hidden = false;

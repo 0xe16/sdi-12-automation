@@ -204,6 +204,25 @@ var path = require("path"), assert = require("assert"), fs = require("fs"), play
     await done("#cfgMsg", "Verified");
   });
 
+  await check("9 sensors by hand at C!: too many slots, suggestion offered; Apply makes it fit in 15", async function () {
+    var x;
+    while ((x = await page.$("#sensorRows tr td:last-child button"))) { await x.click(); }
+    assert.strictEqual(await rows("#sensorRows tr"), 0);
+    for (var i = 0; i < 9; i++) { await page.click("#addSensor"); }
+    var modes = await page.$$eval("#sensorRows tr td:nth-child(4) select", function (s) { return s.map(function (x) { return x.value; }); });
+    for (var j = 0; j < modes.length; j++) {
+      if (modes[j] !== "concurrent") { await page.selectOption("#sensorRows tr:nth-child(" + (j + 1) + ") td:nth-child(4) select", "concurrent"); }
+    }
+    assert.ok(/18 command slots/.test(await page.textContent("#genErrors")));
+    assert.ok(/switch addresses 7, 8, 9 to one at a time/.test(await page.textContent("#modeSuggestion")), await page.textContent("#modeSuggestion"));
+    await page.click("#applySuggestion");
+    assert.strictEqual((await page.textContent("#genErrors")).trim(), "");
+    assert.ok(/slots 15\/15/.test(await page.textContent("#chips")), await page.textContent("#chips"));
+    var after = await page.$$eval("#sensorRows tr td:nth-child(4) select", function (s) { return s.map(function (x) { return x.value; }); });
+    assert.deepStrictEqual(after, ["concurrent", "concurrent", "concurrent", "concurrent", "concurrent", "concurrent", "sequential", "sequential", "sequential"]);
+    assert.ok(/Applied the read-mode suggestion/.test(await log()));
+  });
+
   await page.screenshot({ path: path.join(__dirname, "shot-v3.png") });
   await check("no page errors", async function () { assert.deepStrictEqual(errors, []); });
   console.log("\n" + passed + " passed");

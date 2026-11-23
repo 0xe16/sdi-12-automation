@@ -650,3 +650,38 @@ test("up to 6 Solyx sensors stay within the 55-byte stored record: no storage wa
   assert.strictEqual(c.budget.bytes, 51);
   assert.ok(!c.warnings.some(function (w) { return /55 bytes/.test(w); }));
 });
+
+// ---- Read-mode suggestion when concurrent sensors need more than 15 slots ----
+
+test("9 concurrent sensors: suggestion keeps 6 concurrent (slowest first), switches 3 to M!, fits 15 slots", function () {
+  var s = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(function (a) { return { address: a, model: "solyx14", mode: "concurrent", ttt: 1 }; });
+  s[7].ttt = 30;   // address 8 is slow: it should stay concurrent
+  s[8].ttt = 5;    // address 9 too
+  var g = core.generateConfig({ tdcMinutes: 20, warmupMs: 5000, sensors: s });
+  assert.ok(g.errors.some(function (e) { return /18 command slots/.test(e); }));
+  var sg = g.suggestion;
+  assert.ok(sg, "suggestion offered");
+  assert.deepStrictEqual(sg.concurrent, [1, 2, 3, 4, 8, 9]);
+  assert.deepStrictEqual(sg.sequential, [5, 6, 7]);
+  assert.deepStrictEqual(sg.changed, [5, 6, 7]);
+  assert.strictEqual(sg.slots, 15);
+  assert.strictEqual(sg.waitS, 31 + 3 * 2);
+  assert.ok(/switch addresses 5, 6, 7 to one at a time \(M!\)/.test(sg.text), sg.text);
+  // Applying it gives a valid config.
+  s.forEach(function (x) { x.mode = sg.modes[x.address]; });
+  var g2 = core.generateConfig({ tdcMinutes: 20, warmupMs: 5000, sensors: s });
+  assert.deepStrictEqual(g2.errors, []);
+  assert.strictEqual(g2.budget.slotsUsed, 15);
+});
+
+test("suggestion never makes a sequential sensor concurrent, and is absent when the slots fit", function () {
+  var s = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(function (a) { return { address: a, model: "solyx14", mode: "concurrent" }; });
+  s[0].mode = "sequential";   // e.g. C! did not work on this one
+  var sg = core.generateConfig({ tdcMinutes: 20, warmupMs: 5000, sensors: s }).suggestion;
+  assert.strictEqual(sg.modes[1], "sequential");
+  assert.strictEqual(sg.concurrent.length, 6);
+  assert.strictEqual(sg.slots, 15);
+  var ok = [1, 2, 3].map(function (a) { return { address: a, model: "solyx14", mode: "concurrent" }; });
+  assert.strictEqual(core.generateConfig({ tdcMinutes: 20, warmupMs: 5000, sensors: ok }).suggestion, undefined);
+  assert.strictEqual(core.suggestModes(ok), null);
+});
