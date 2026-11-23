@@ -47,10 +47,11 @@ Full node reference: `reference/sdi12-lb-node-reference.md`. Real console transc
 | `code/src/page.html` + `ui.js` | Original stepwise proof of concept (more explanation, fewer features). |
 | `code/build.js` | Inlines core + UI + formatter into single self-contained HTML files (`sdi12-node-setup-*.html`), and builds the GitHub Pages site in `code/dist/`: v3 as `index.html` plus `sw.js` (offline service worker). Built files are not committed. |
 | `.github/workflows/pages.yml` | On push to `main`: core tests, build, publish `code/dist/` to GitHub Pages. One-time setup: repo Settings > Pages > Source: GitHub Actions. |
-| `code/tests-core.js` | 48 Node tests for core.js (`node tests-core.js`). |
+| `code/serve.js` | Builds, then serves `code/dist/` on localhost (no GitHub, no installs): the same page and offline service worker that Pages would publish. |
+| `code/tests-core.js` | 58 Node tests for core.js (`node tests-core.js`). |
 | `code/ui-test*.js` | Headless-Chrome tests with Playwright against the fake node (`NODE_PATH=<playwright install> node ui-test-v3.js`). |
 
-**Run:** `node build.js`, then open `sdi12-node-setup-v3.html` in Chrome or Edge (or serve `code/dist/` on localhost to test the Pages site and offline mode). Choose "Fake" to use the built-in simulated node (PIN 123456 if "PIN" is ticked; "sensor at 0" adds a new unaddressed sensor). Everything except real Bluetooth can be exercised without hardware.
+**Run:** `node build.js`, then open `sdi12-node-setup-v3.html` in Chrome or Edge (or `node serve.js` to run the Pages version, offline mode included, at http://localhost:8080/ without GitHub). Choose "Fake" to use the built-in simulated node (PIN 123456 if "PIN" is ticked; "sensor at 0" adds a new unaddressed sensor). Everything except real Bluetooth can be exercised without hardware.
 
 **Tested on the real node:** Bluetooth connect, PIN, firmware read, config read, scan, push + read-back, re-addressing. **Not yet tested on the real node:** PIN-first unlock, reset to 0, Learn, exports, quick mode, forced uplink check, M! (sequential) sensors in a pushed config.
 
