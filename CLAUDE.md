@@ -150,18 +150,28 @@ Payload (FPort 2, 27 bytes): BAT(2, top bit = interrupt flag, mask 0x7FFF) + VER
 - Range policy: SF7 (DR3) needs a good link; the fallback would be `AT+DATAUP=1` plus a decoder that reassembles pieces.
 - Firmware OTA.
 
+## Guided flow (agreed design, 2026-11-23; not built yet)
+
+A fourth page sharing `core.js`; the Pages site opens on it. Steps, each with one main button, Back, and a time estimate:
+Start (set up / check an existing node / practice with the fake node / open a config file / Advanced) → 1 Connect (press the node button 1–3 s, pick the node by its ID, PIN from the label, firmware check) → 2 Check node (reads settings and scans the bus; default **Keep these sensors**, or Start fresh) → 3 Add sensors one at a time (wiring card, Find sensor, Learn for unknown models, up to 9) → 4 Review (interval, warm-up, plain summary, data-size bar; the read-mode suggestion is applied automatically with Undo; technical details hidden) → 5 Send (summary of changes, push + verify, Send again on failure) → 6 Test reading (press the button, read the stored record, check length and value ranges, manual Things Stack checklist; required, with Skip-with-warning) → 7 Paperwork (sheet, CSV, config file, node formatter, Set up another node).
+- A Console drawer (closed by default) shows everything, as today.
+- Errors: what happened, likely reason, what to do; raw lines behind Details.
+- Layout: a single column that works on phone and laptop (separate phone/laptop versions may come later).
+- Do not mention LED colours in instructions: the blue light only blinks while the node is joining a LoRaWAN network, not on a 1–3 s press.
+- Still open: whether Advanced is today's v3 page as a tab or rebuilt in the guided style (mockups requested).
+
 ## Open decisions (ask me before building on these)
 
-1. **Who exactly are the new users** and how much should the interface explain? (e.g. a guided step-by-step wizard with plain language, plus an "Advanced" area with today's dense tools and console?)
+1. ~~Who the new users are~~ **Decided 2026-11-23:** a field tech or student who has never seen AT commands. A guided step-by-step flow in plain language is the default; an Advanced tab keeps every v3 tool one click away. See "Guided flow (agreed design)" below.
 2. ~~How it's delivered~~ **Decided 2026-11-23:** GitHub Pages: one page (`index.html`, the v3 single-file build) plus a small `sw.js` so it works offline after one online visit. The cached copy loads at once; a new version downloads in the background and shows on the next open. The single-file HTML still works from `file://`.
 3. **iPhone/iPad support:** needed for other labs? (Would require a native wrapper or a different transport.)
 4. **Other labs' setups:** other LoRaWAN regions (EU868 etc.), other network servers (ChirpStack, TTN Cloud), their own master formatter. Should the master formatter and sensor catalog be loadable per lab (e.g. a "lab pack" file)?
 5. **Sharing sensor models between labs:** export/import of learned models, or a shared catalog?
-6. **Accessibility target:** keyboard use, screen readers, colour contrast, larger touch targets for phones in the field. Which level?
-7. **Language(s)** and whether to rename technical terms (e.g. "C!/M!" → "read all sensors at once / one at a time") in the simple view.
-8. **Branding:** neutral name and look, or Water Resources Center branding?
+6. ~~Accessibility target~~ **Decided 2026-11-23:** WCAG 2.2 AA basics: full keyboard use, labelled controls, progress announced to screen readers, AA colour contrast, 44 px touch targets.
+7. ~~Language and terms~~ **Decided 2026-11-23:** English only. Plain words in the guided flow (address → sensor number, C!/M! → read together / one at a time, DevEUI → node ID, uplink → test reading, formatter → decoder); technical terms stay in Advanced.
+8. ~~Branding~~ **Decided 2026-11-23:** Water Resources Center branding (logo and colours still to be supplied).
 9. **Code structure:** keep the single-file build, or move to a small project (modules, a bundler, a test runner)? Keep `core.js` free of DOM either way so it can be reused. (An earlier session approved Vite + Vitest + Biome + JSDoc type checking for a from-scratch project; revisit now that working code exists.)
-10. **Bluetooth keep-alive / drop diagnostics:** build them? (Earlier answer: a keep-alive query when idle is acceptable.)
+10. ~~Bluetooth keep-alive~~ **Decided 2026-11-23:** yes: send a harmless query (`AT+VER=?`) about every 40 s while the app is waiting (e.g. while a sensor is being wired), plus a plain-language Reconnect message when the link drops anyway.
 
 ## Suggested first steps
 
