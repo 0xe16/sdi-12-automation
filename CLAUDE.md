@@ -160,7 +160,7 @@ Start (set up / check an existing node / practice with the fake node / open a co
 - A Console drawer (closed by default) shows everything, as today.
 - Errors: what happened, likely reason, what to do; raw lines behind Details.
 - Layout: a single column that works on phone and laptop (separate phone/laptop versions may come later).
-- Do not mention LED colours in instructions: the blue light only blinks while the node is joining a LoRaWAN network, not on a 1–3 s press.
+- Do not mention LED colours in instructions: the blue light only blinks while the node is joining a LoRaWAN network. On a 1–3 s press the light is only on while the button is held, so the Connect step just says "press the button for 1–3 s, then pick your node".
 - **Advanced tab (decided 2026-11-23): today's v3 page as-is now, restyled later.** Its purpose: one page you open and can do everything from, with all tools visible together, no hunting through sub-pages. When it is restyled in the guided look (larger targets, AA contrast, phone-friendly), keep it a single page with every tool on it; do not split it into separate sections behind a side menu. Restyle only with the parity tests in place.
 
 ## Open decisions (ask me before building on these)
@@ -172,7 +172,7 @@ Start (set up / check an existing node / practice with the fake node / open a co
 5. **Sharing sensor models between labs:** export/import of learned models, or a shared catalog?
 6. ~~Accessibility target~~ **Decided 2026-11-23:** WCAG 2.2 AA basics: full keyboard use, labelled controls, progress announced to screen readers, AA colour contrast, 44 px touch targets.
 7. ~~Language and terms~~ **Decided 2026-11-23:** English only. Plain words in the guided flow (address → sensor number, C!/M! → read together / one at a time, DevEUI → node ID, uplink → test reading, formatter → decoder); technical terms stay in Advanced.
-8. ~~Branding~~ **Decided 2026-11-23:** Water Resources Center branding (logo and colours still to be supplied).
+8. ~~Branding~~ **Decided 2026-11-23:** Water Resources Center branding. Build with placeholders (logo box, teal colours) until the logo and colours are supplied.
 9. **Code structure:** keep the single-file build, or move to a small project (modules, a bundler, a test runner)? Keep `core.js` free of DOM either way so it can be reused. (An earlier session approved Vite + Vitest + Biome + JSDoc type checking for a from-scratch project; revisit now that working code exists.)
 10. ~~Bluetooth keep-alive~~ **Decided 2026-11-23:** yes: send a harmless query (`AT+VER=?`) about every 40 s while the app is waiting (e.g. while a sensor is being wired), plus a plain-language Reconnect message when the link drops anyway.
 
