@@ -158,7 +158,7 @@ Start (set up / check an existing node / practice with the fake node / open a co
 - Errors: what happened, likely reason, what to do; raw lines behind Details.
 - Layout: a single column that works on phone and laptop (separate phone/laptop versions may come later).
 - Do not mention LED colours in instructions: the blue light only blinks while the node is joining a LoRaWAN network, not on a 1–3 s press.
-- Still open: whether Advanced is today's v3 page as a tab or rebuilt in the guided style (mockups requested).
+- **Advanced tab (decided 2026-11-23): today's v3 page as-is now, restyled later.** Its purpose: one page you open and can do everything from, with all tools visible together, no hunting through sub-pages. When it is restyled in the guided look (larger targets, AA contrast, phone-friendly), keep it a single page with every tool on it; do not split it into separate sections behind a side menu. Restyle only with the parity tests in place.
 
 ## Open decisions (ask me before building on these)
 
