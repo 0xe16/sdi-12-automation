@@ -1,8 +1,7 @@
 node_modules/
-dist/
-dev-dist/
-coverage/
+# Built single-file pages: regenerate with `node code/build.js`.
+code/sdi12-node-setup-*.html
 *.log
 .env*
-# Local exports from the app (deployment records, saved configs) stay out of git.
-exports/
+# Screenshots written by the ui-test scripts.
+code/shot-*.png

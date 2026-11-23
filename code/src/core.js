@@ -1,0 +1,1071 @@
+// ==== CORE START ====
+// Pure logic: no DOM. Works in the browser and in Node (tests).
+
+var SLOT_COUNT = 15;          // AT+COMMAND1..F
+var MAX_PAYLOAD_DR3 = 242;    // US915 DR3 (SF7BW125) application payload limit
+var HEADER_BYTES = 3;         // battery (2) + payload version (1)
+
+// Sensor catalog. Adding a sensor type = adding an entry (after bench verification).
+var CATALOG = {
+  solyx14: {
+    label: "METER Solyx 14",
+    verified: true,
+    idModel: "SLYX14",
+    ttt: 1,                          // seconds, from the aC!/aM! start reply on real sensors
+    formatterType: 6,                // built-in type in the Things Stack formatter's SENSOR_TYPES
+    prefix: "SOLYX14",
+    // Payload fields in order. The 4th 2-byte slot is padding: the sensor returns three numbers.
+    fields: [
+      { name: "dielectric_permittivity", bytes: 2, signed: false, div: 100 },
+      { name: "temperature_C", bytes: 2, signed: true, div: 10 },
+      { name: "bulk_EC_uS_cm", bytes: 2, signed: false, div: 1 },
+      { pad: true, bytes: 2 }
+    ],
+    sample: [1.19, 20.5, 16]
+  }
+};
+
+var DATACONV_MAX_PAIRS = 5;          // AT+DATACONVx takes up to 5 number,bytes pairs
+
+// Derived values every model needs: DATACONV string, byte count, value names, sample bytes.
+function normalizeModel(m) {
+  m.dataconv = m.fields.map(function (f, i) { return (i + 1) + "," + f.bytes; }).join("+");
+  m.bytes = m.fields.reduce(function (n, f) { return n + f.bytes; }, 0);
+  m.returns = m.fields.filter(function (f) { return !f.pad; }).map(function (f) { return f.name; });
+  m.sampleHex = encodeValues(m, m.sample || []);
+  return m;
+}
+
+// Encode decimal values the way DATACONV does (decimal point dropped = value * div), big-endian.
+// Negative values are written as two's complement (assumed: not yet seen on a real node).
+function encodeValues(m, values) {
+  var out = [], vi = 0;
+  m.fields.forEach(function (f) {
+    var raw = 0;
+    if (!f.pad) { raw = Math.round((values[vi] || 0) * (f.div || 1)); vi++; }
+    if (raw < 0) { raw += Math.pow(2, 8 * f.bytes); }
+    for (var b = f.bytes - 1; b >= 0; b--) { out.push(Math.floor(raw / Math.pow(256, b)) % 256); }
+  });
+  return out.map(function (x) { return ("0" + x.toString(16).toUpperCase()).slice(-2); }).join(" ");
+}
+
+Object.keys(CATALOG).forEach(function (k) { normalizeModel(CATALOG[k]); });
+
+// ---- Learning a new sensor model from a real reading ----------------------------------
+
+// Numbers in an SDI-12 data line, with their printed decimals: "5+1812+21.3-2" -> [+1812, +21.3, -2].
+function parseValues(line, address) {
+  var s = (line || "").trim();
+  if (address !== undefined && s.charAt(0) === String(address)) { s = s.slice(1); }
+  var m = s.match(/[+-][0-9]*\.?[0-9]+/g) || [];
+  return m.map(function (t) {
+    var dot = t.indexOf(".");
+    return { text: t, value: parseFloat(t), decimals: dot < 0 ? 0 : t.length - dot - 1 };
+  });
+}
+
+function rangeFits(scaled, bytes, signed) {
+  var max = signed ? Math.pow(2, 8 * bytes - 1) - 1 : Math.pow(2, 8 * bytes) - 1;
+  var min = signed ? -Math.pow(2, 8 * bytes - 1) : 0;
+  return scaled >= min && scaled <= max;
+}
+
+function modelKeyFrom(idModel) {
+  var k = String(idModel || "SENSOR").toUpperCase().replace(/[^A-Z0-9]/g, "_").replace(/^([0-9])/, "S$1");
+  return k || "SENSOR";
+}
+
+// Draft model from a detection result (probeAddress output). The user names the fields and confirms.
+function proposeModel(det) {
+  var vals = parseValues(det.data || "", det.address);
+  var key = modelKeyFrom(det.id.model);
+  return {
+    key: key, label: (det.id.vendor + " " + det.id.model).trim(), idModel: det.id.model, vendor: det.id.vendor,
+    prefix: key, ttt: det.ttt, mode: det.mode, serial: det.id.serial, address: det.address, data: det.data || "",
+    fields: vals.map(function (v, i) {
+      var div = Math.pow(10, v.decimals);
+      var scaled = Math.abs(Math.round(v.value * div));
+      return {
+        name: "value" + (i + 1), bytes: rangeFits(scaled * 10, 2, true) ? 2 : 4, signed: true, div: div,
+        decimals: v.decimals, seen: [v.value]
+      };
+    })
+  };
+}
+
+// Compare another reading with the draft: same count and decimals, widen the seen ranges.
+function addReading(draft, line) {
+  var vals = parseValues(line, draft.address), notes = [];
+  if (vals.length !== draft.fields.length) { notes.push("This reading has " + vals.length + " numbers, the first had " + draft.fields.length + "."); }
+  vals.forEach(function (v, i) {
+    var f = draft.fields[i];
+    if (!f) { return; }
+    f.seen.push(v.value);
+    if (v.decimals !== f.decimals) {
+      notes.push(f.name + ": printed with " + v.decimals + " decimals this time, " + f.decimals + " before. DATACONV drops the decimal point, so a varying number of decimals scales the value wrongly.");
+    }
+  });
+  return notes;
+}
+
+var NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+// Errors block saving; warnings are shown.
+function checkModel(draft) {
+  var errors = [], warnings = [], names = {};
+  if (!NAME_RE.test(draft.key || "")) { errors.push("Model key must be letters, digits and _ (not starting with a digit)."); }
+  if (!NAME_RE.test(draft.prefix || "")) { errors.push("Field prefix must be letters, digits and _."); }
+  if (!draft.fields.length) { errors.push("The reading had no numbers."); }
+  if (draft.fields.length > DATACONV_MAX_PAIRS) { errors.push("The sensor returns " + draft.fields.length + " numbers; one DATACONV slot holds at most " + DATACONV_MAX_PAIRS + ". Sensors with more values are not supported yet."); }
+  draft.fields.forEach(function (f) {
+    if (f.pad) { return; }
+    if (!NAME_RE.test(f.name || "")) { errors.push("Field name '" + f.name + "' must be letters, digits and _."); }
+    if (names[f.name]) { errors.push("Field name '" + f.name + "' is used twice."); }
+    names[f.name] = true;
+    if (!(f.bytes >= 1 && f.bytes <= 4)) { errors.push(f.name + ": bytes must be 1-4."); }
+    if (!(f.div >= 1) || Math.log10(f.div) % 1 !== 0) { errors.push(f.name + ": divisor must be 1, 10, 100, ..."); }
+    (f.seen || []).forEach(function (v) {
+      var scaled = Math.round(v * f.div);
+      if (!rangeFits(scaled, f.bytes, f.signed)) { errors.push(f.name + ": the reading " + v + " does not fit in " + f.bytes + (f.signed ? " signed" : " unsigned") + " bytes with divisor " + f.div + "."); }
+      else if (!rangeFits(scaled * 4, f.bytes, f.signed)) { warnings.push(f.name + ": " + v + " is within 4x of the largest value " + f.bytes + " bytes can hold. Consider more bytes."); }
+      if (v < 0 && !f.signed) { errors.push(f.name + ": a negative reading needs signed."); }
+    });
+  });
+  if (!draft.idModel) { warnings.push("No ID model: sensors of this model will not be recognized automatically (you can still pick it by hand in the sensor table)."); }
+  if (!(draft.ttt >= 0)) { errors.push("ttt (seconds until data is ready) must be 0 or more."); }
+  var used = Object.keys(CATALOG).filter(function (k) { return k === draft.key && !CATALOG[k].learned; });
+  if (used.length) { errors.push("Model key " + draft.key + " is a built-in model."); }
+  return { errors: errors, warnings: warnings };
+}
+
+// Turn a confirmed draft into a catalog entry and register it.
+function registerModel(draft) {
+  var m = {
+    label: draft.label, verified: true, learned: true, idModel: draft.idModel, vendor: draft.vendor,
+    ttt: draft.ttt, formatterType: draft.key, prefix: draft.prefix,
+    fields: draft.fields.map(function (f) { return f.pad ? { pad: true, bytes: f.bytes } : { name: f.name, bytes: f.bytes, signed: !!f.signed, div: f.div }; }),
+    sample: draft.fields.filter(function (f) { return !f.pad; }).map(function (f) { return f.seen && f.seen.length ? f.seen[f.seen.length - 1] : 0; }),
+    learnedFrom: draft.learnedFrom || (draft.serial ? { serial: draft.serial, data: draft.data, date: new Date().toISOString().slice(0, 10) }
+                                                     : { serial: "(entered by hand)", data: "", date: new Date().toISOString().slice(0, 10) }),
+    edited: draft.editing ? new Date().toISOString().slice(0, 10) : undefined,
+    forced: draft.forced || undefined
+  };
+  CATALOG[draft.key] = normalizeModel(m);
+  return draft.key;
+}
+
+// Editable draft from an existing model (edit a learned one, or copy a built-in one).
+function draftFromModel(key, copy) {
+  var m = CATALOG[key];
+  var nk = copy ? (key.toUpperCase() + "_COPY").replace(/[^A-Za-z0-9_]/g, "_") : key;
+  return {
+    key: nk, label: m.label + (copy ? " (copy)" : ""), idModel: copy ? "" : m.idModel, vendor: m.vendor || "", prefix: m.prefix, ttt: m.ttt,
+    mode: "concurrent", data: "", editing: !copy, manual: true, originalKey: copy ? null : key, learnedFrom: copy ? null : m.learnedFrom,
+    fields: m.fields.map(function (f, i) {
+      return { name: f.pad ? "pad" + (i + 1) : f.name, pad: !!f.pad, bytes: f.bytes, signed: !!f.signed, div: f.div || 1,
+               decimals: Math.round(Math.log10(f.div || 1)), seen: [] };
+    })
+  };
+}
+
+// Blank draft for a model typed in by hand (no sensor needed).
+function blankDraft() {
+  return { key: "NEW_SENSOR", label: "New sensor", idModel: "", vendor: "", prefix: "NEW", ttt: 1, mode: "concurrent", data: "", manual: true,
+           fields: [{ name: "value1", bytes: 2, signed: true, div: 1, decimals: 0, seen: [] }] };
+}
+
+// Learned models as plain data (for profiles and browser storage) and back.
+function exportModels(keys) {
+  var out = {};
+  keys.forEach(function (k) {
+    var m = CATALOG[k];
+    if (m && m.learned) {
+      out[k] = { label: m.label, idModel: m.idModel, vendor: m.vendor, ttt: m.ttt, prefix: m.prefix, fields: m.fields, sample: m.sample, learnedFrom: m.learnedFrom, edited: m.edited, forced: m.forced };
+    }
+  });
+  return out;
+}
+function importModels(obj) {
+  var added = [];
+  Object.keys(obj || {}).forEach(function (k) {
+    if (CATALOG[k] && !CATALOG[k].learned) { return; }          // never overwrite a built-in model
+    var m = obj[k];
+    if (!m || !Array.isArray(m.fields) || !NAME_RE.test(k)) { return; }
+    CATALOG[k] = normalizeModel({ label: m.label, verified: true, learned: true, idModel: m.idModel, vendor: m.vendor, ttt: m.ttt,
+      formatterType: k, prefix: m.prefix || k, fields: m.fields, sample: m.sample || [], learnedFrom: m.learnedFrom, edited: m.edited, forced: m.forced });
+    added.push(k);
+  });
+  return added;
+}
+
+var FORMATTER_TEMPLATE = "";  // set by the page (or by tests) before generating
+
+function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+// ---- Generator ----------------------------------------------------------------
+
+function validateProfile(profile) {
+  var errors = [];
+  var seen = {};
+  if (!profile.sensors || profile.sensors.length === 0) { errors.push("Add at least one sensor."); }
+  (profile.sensors || []).forEach(function (s) {
+    if (!(s.address >= 1 && s.address <= 6) || s.address % 1 !== 0) {
+      errors.push("Address " + s.address + " is outside 1-6 (the Things Stack formatter supports addresses 1-6).");
+    }
+    if (seen[s.address]) { errors.push("Address " + s.address + " is used twice."); }
+    seen[s.address] = true;
+    if (!CATALOG[s.model]) { errors.push("Unknown sensor model " + s.model + "."); }
+    if (s.mode !== "concurrent" && s.mode !== "sequential") { errors.push("Address " + s.address + ": unknown read mode."); }
+  });
+  if (!(profile.tdcMinutes > 0)) { errors.push("Sampling interval must be above 0."); }
+  if (!(profile.warmupMs >= 0)) { errors.push("12 V warm-up must be 0 or more."); }
+  return errors;
+}
+
+// Slot layout: all aC! starts first, then one slot per sensor in address order
+// (aD0! read for concurrent sensors, aM! for sequential ones). Payload order = address order.
+function sensorTtt(s) {
+  return (s.ttt !== undefined && s.ttt !== null) ? s.ttt : CATALOG[s.model].ttt;
+}
+
+function buildSlots(sensors) {
+  var sorted = sensors.slice().sort(function (a, b) { return a.address - b.address; });
+  var conc = sorted.filter(function (s) { return s.mode === "concurrent"; });
+  var slots = [];
+  var maxWait = 0;
+  conc.forEach(function (s) { maxWait = Math.max(maxWait, Math.ceil(sensorTtt(s)) + 1); });
+
+  conc.forEach(function (s, i) {
+    var wait = (i === conc.length - 1) ? maxWait : 0;
+    slots.push({ command: s.address + "C!," + wait + ",2,0", dataconv: null, address: s.address, role: "start" });
+  });
+  sorted.forEach(function (s) {
+    var cat = CATALOG[s.model];
+    if (s.mode === "concurrent") {
+      slots.push({ command: s.address + "D0!,0,0,0", dataconv: cat.dataconv, address: s.address, role: "read" });
+    } else {
+      slots.push({ command: s.address + "M!," + (Math.ceil(sensorTtt(s)) + 1) + ",1,1", dataconv: cat.dataconv, address: s.address, role: "measure" });
+    }
+  });
+  return slots;
+}
+
+function generateConfig(profile) {
+  var errors = validateProfile(profile);
+  var warnings = [];
+  if (errors.length > 0) { return { errors: errors, warnings: warnings }; }
+
+  var slots = buildSlots(profile.sensors);
+  if (slots.length > SLOT_COUNT) {
+    errors.push("This needs " + slots.length + " command slots but the node has " + SLOT_COUNT + ".");
+  }
+  var bytes = HEADER_BYTES;
+  profile.sensors.forEach(function (s) { bytes += CATALOG[s.model].bytes; });
+  if (bytes > MAX_PAYLOAD_DR3) {
+    errors.push("Payload would be " + bytes + " bytes; the DR3 limit is " + MAX_PAYLOAD_DR3 + ".");
+  }
+  if (errors.length > 0) { return { errors: errors, warnings: warnings }; }
+
+  profile.sensors.forEach(function (s) {
+    if (!CATALOG[s.model].verified) { warnings.push("Address " + s.address + ": " + CATALOG[s.model].label + " is not bench-verified."); }
+    var expectedValues = CATALOG[s.model].returns.length;
+    if (s.values !== undefined && s.values !== null && s.values !== expectedValues) {
+      warnings.push("Address " + s.address + ": the sensor returned " + s.values + " numbers but the catalog expects " + expectedValues + ". Check the value packing before trusting the decoder.");
+    }
+  });
+
+  var fmt;
+  var tdcMs = Math.round(profile.tdcMinutes * 60000);
+  var settings = {
+    ALLDATAMOD: "1", DATAUP: "0", "12VT": String(profile.warmupMs), TDC: String(tdcMs), ADR: "0", DR: "3"
+  };
+
+  // Order matters: clear first, ADR=0 before DR=3 (DR only takes effect once ADR is off).
+  var commands = ["AT+CMDEAR=1," + SLOT_COUNT];
+  commands.push("AT+ALLDATAMOD=" + settings.ALLDATAMOD);
+  commands.push("AT+DATAUP=" + settings.DATAUP);
+  commands.push("AT+12VT=" + settings["12VT"]);
+  commands.push("AT+TDC=" + settings.TDC);
+  slots.forEach(function (sl, i) {
+    commands.push("AT+COMMAND" + slotName(i + 1) + "=" + sl.command);
+    if (sl.dataconv) { commands.push("AT+DATACONV" + slotName(i + 1) + "=" + sl.dataconv); }
+  });
+  commands.push("AT+ADR=" + settings.ADR);
+  commands.push("AT+DR=" + settings.DR);
+
+  var expectedSlots = [];
+  for (var n = 1; n <= SLOT_COUNT; n++) {
+    var sl = slots[n - 1];
+    expectedSlots.push({ n: n, command: sl ? sl.command : null, dataconv: sl ? sl.dataconv : null });
+  }
+
+  return {
+    errors: errors,
+    warnings: warnings,
+    slots: slots,
+    commands: commands,
+    expected: { settings: settings, slots: expectedSlots },
+    budget: { bytes: bytes, limit: MAX_PAYLOAD_DR3, slotsUsed: slots.length, slotLimit: SLOT_COUNT },
+    configId: configId(commands),
+    formatter: (fmt = buildFormatter(profile.sensors)).text,
+    formatterInfo: fmt,
+    sampleUplink: sampleUplink(profile.sensors)
+  };
+}
+
+// The node names slots 1-9 then A-F (AT+COMMAND1 ... AT+COMMANDF).
+function slotName(n) { return n <= 9 ? String(n) : String.fromCharCode(55 + n); }
+
+function sampleUplink(sensors) {
+  var parts = ["0E 2E 01"];
+  var byAddr = {};
+  sensors.forEach(function (s) { byAddr[s.address] = s; });
+  for (var a = 1; a <= 6; a++) { if (byAddr[a]) { parts.push(CATALOG[byAddr[a].model].sampleHex); } }
+  return parts.join(" ");
+}
+
+// ---- Things Stack formatter: the lab's master formatter with the smallest edits a node needs ----
+// The master (FORMATTER_TEMPLATE) is used as-is. Per node the tool changes the SENSOR_CONFIG line and,
+// only for sensor models the master does not decode, adds a type in the same style as the existing ones.
+
+// What the master's built-in types decode (must match its parseSpecificSensor), for matching models to them.
+var MASTER_TYPES = {
+  1: { prefix: "HYDROS21", fields: [{ name: "depth_mm", bytes: 2, signed: true, div: 1 }, { name: "temperature_C", bytes: 2, signed: true, div: 10 }, { name: "conductivity_uS_cm", bytes: 4, signed: false, div: 1 }] },
+  2: { prefix: "TEROS12", fields: [{ name: "VWC_m3_m3", bytes: 2, signed: false, div: 1000 }, { name: "temperature_C", bytes: 2, signed: true, div: 10 }, { name: "bulk_EC_uS_cm", bytes: 2, signed: false, div: 1 }] },
+  3: { prefix: "TEROS21", fields: [{ name: "matric_potential_kPa", bytes: 4, signed: true, div: 10 }, { name: "temperature_C", bytes: 2, signed: true, div: 10 }] },
+  4: { prefix: "SOLYX14", fields: [{ name: "dielectric_permittivity", bytes: 2, signed: false, div: 100 }, { name: "temperature_C", bytes: 2, signed: true, div: 10 }, { name: "bulk_EC_uS_cm", bytes: 2, signed: false, div: 1 }, { name: "VWC_m3_m3", bytes: 2, signed: false, div: 1000 }] },
+  5: { prefix: "SOLYX14", fields: [{ name: "VWC_m3_m3", bytes: 2, signed: false, div: 1000 }, { name: "temperature_C", bytes: 2, signed: true, div: 10 }, { name: "bulk_EC_uS_cm", bytes: 2, signed: false, div: 1 }] }
+};
+
+function sameLayout(m, t) {
+  if (m.prefix !== t.prefix || m.fields.length !== t.fields.length) { return false; }
+  return m.fields.every(function (f, i) {
+    var g = t.fields[i];
+    if (f.pad || g.pad) { return !!f.pad === !!g.pad && f.bytes === g.bytes; }
+    return f.name === g.name && f.bytes === g.bytes && !!f.signed === !!g.signed && (f.div || 1) === (g.div || 1);
+  });
+}
+
+function masterTypeFor(m) {
+  var keys = Object.keys(MASTER_TYPES);
+  for (var i = 0; i < keys.length; i++) { if (sameLayout(m, MASTER_TYPES[keys[i]])) { return parseInt(keys[i], 10); } }
+  return null;
+}
+
+function fieldDescription(f) {
+  if (f.pad) { return "padding (" + f.bytes + " bytes)"; }
+  return f.name + " (" + (f.signed ? "int" : "uint") + 8 * f.bytes + (f.div > 1 ? "/" + f.div : "") + ")";
+}
+
+// One parseSpecificSensor branch written like the master's own.
+function typeBlock(n, m, needsReadField) {
+  var len = m.fields.reduce(function (s, f) { return s + f.bytes; }, 0);
+  var v = "t" + n + "_";
+  var out = ["    else if (sensorType === " + n + " && ptr + " + len + " <= dataBytes.length) {",
+             "        // " + m.label + (m.learnedFrom ? " (learned from " + m.learnedFrom.serial + ", " + m.learnedFrom.date + ")" : "") + ", added by the SDI-12 setup tool"];
+  var assigns = [];
+  m.fields.forEach(function (f, i) {
+    if (f.pad) { out.push("        ptr += " + f.bytes + "; // padding"); return; }
+    var reader;
+    if (f.bytes === 2) { reader = (f.signed ? "readInt16" : "readUint16") + "(dataBytes, ptr)"; }
+    else if (f.bytes === 4) { reader = (f.signed ? "readInt32" : "readUint32") + "(dataBytes, ptr)"; }
+    else { reader = "readField(dataBytes, ptr, " + f.bytes + ", " + !!f.signed + ")"; needsReadField.v = true; }
+    out.push("        var " + v + i + " = " + reader + "; ptr += " + f.bytes + ";");
+    assigns.push("        result[" + v + "pfx + " + JSON.stringify(f.name) + "] = " + v + i + (f.div > 1 ? " / " + f.div : "") + ";");
+  });
+  out.push("        var " + v + "pfx = multiSensor ? " + JSON.stringify(m.prefix + "_") + " + sdiAddress + \"_\" : \"\";");
+  return out.concat(assigns).concat(["    }"]).join("\n") + "\n";
+}
+
+// Returns { text, config, types: {modelKey: number}, changes: [text], added: [{number, label, fields}] }.
+function buildFormatter(sensors) {
+  var cfg = [0, 0, 0, 0, 0, 0], types = {}, added = [], next = 6;
+  var sorted = sensors.slice().sort(function (a, b) { return a.address - b.address; });
+  sorted.forEach(function (s) {
+    var m = CATALOG[s.model];
+    if (types[s.model] === undefined) {
+      var t = masterTypeFor(m);
+      if (t === null) { t = next++; added.push({ number: t, model: s.model, m: m }); }
+      types[s.model] = t;
+    }
+    cfg[s.address - 1] = types[s.model];
+  });
+  var text = FORMATTER_TEMPLATE, changes = [];
+  var cfgLine = "var SENSOR_CONFIG = [" + cfg.join(", ") + "];";
+  var before = (/var SENSOR_CONFIG = \[[^\]]*\];/.exec(text) || [""])[0];
+  text = text.replace(/var SENSOR_CONFIG = \[[^\]]*\];/, function () { return cfgLine; });
+  if (before !== cfgLine) { changes.push("SENSOR_CONFIG: " + before.replace("var SENSOR_CONFIG = ", "").replace(";", "") + " -> " + cfgLine.replace("var SENSOR_CONFIG = ", "").replace(";", "")); }
+  // Fix: the top bit of the battery bytes is the node's interrupt flag, not part of the voltage.
+  var batOld = "    sensorData.BatV = readUint16(dataBytes, 0) / 1000;";
+  if (text.indexOf(batOld) >= 0) {
+    text = text.replace(batOld, function () { return "    sensorData.BatV = (readUint16(dataBytes, 0) & 0x7FFF) / 1000;  // top bit = interrupt flag (setup tool fix)"; });
+    changes.push("BatV: mask the interrupt flag (top bit) out of the battery reading");
+  }
+  var needsReadField = { v: false };
+  if (added.length) {
+    var blocks = added.map(function (a) { return typeBlock(a.number, a.m, needsReadField); }).join("");
+    text = text.replace(/(\n    return ptr;\n\}\n)/, function (all) { return "\n" + blocks.replace(/\n$/, "") + all; });
+    var lens = added.map(function (a) { return "    if (sensorType === " + a.number + ") return " + a.m.bytes + ";  // " + a.m.label + " (setup tool)"; }).join("\n");
+    text = text.replace(/(\n    return 0;\n\}\n\nfunction parseSpecificSensor)/, function (all) { return "\n" + lens + all; });
+    var docs = added.map(function (a) {
+      return " * " + a.number + " = " + a.m.label + " → " + a.m.fields.map(fieldDescription).join(", ") + " [" + a.m.bytes + " bytes, added by the setup tool]";
+    }).join("\n");
+    text = text.replace(/(\n \*\n \* OUTPUT FIELD NAMING:)/, function (all) { return "\n" + docs + all; });
+    added.forEach(function (a) { changes.push("Added sensor type " + a.number + ": " + a.m.label + " -> " + a.m.fields.map(fieldDescription).join(", ") + " (" + a.m.bytes + " bytes)"); });
+    if (needsReadField.v) {
+      text = text.replace(/(\nfunction decodeUplinkV3)/, function (all) {
+        return "\nfunction readField(bytes, offset, n, signed) { var v = 0; for (var i = 0; i < n; i++) v = v * 256 + bytes[offset + i]; if (signed && v >= Math.pow(2, 8 * n - 1)) v -= Math.pow(2, 8 * n); return v; }  // setup tool" + all;
+      });
+      changes.push("Added helper readField() for 1- or 3-byte values");
+    }
+  }
+  var names = sorted.map(function (s) { return "address " + s.address + " " + CATALOG[s.model].label + " (type " + types[s.model] + ")"; });
+  text = "// Node copy generated by the SDI-12 setup tool from the lab master formatter: " + names.join("; ") + "\n" +
+    (changes.length ? "// Changes from the master: " + changes.join(" | ") + "\n" : "// No changes from the master.\n") + text;
+  return { text: text, config: cfg, types: types, changes: changes, added: added.map(function (a) { return { number: a.number, model: a.model, label: a.m.label }; }) };
+}
+
+function generateFormatter(sensors) { return buildFormatter(sensors).text; }
+
+// ---- Export: deployment record ---------------------------------------------------------
+
+// Byte position of every payload field (FPort 2, DATAUP=0): 3 header bytes, then sensors in address order.
+function payloadLayout(sensors) {
+  var rows = [{ address: "", model: "", field: "battery (mV, top bit = interrupt)", offset: 0, bytes: 2, signed: false, div: 1000, key: "BatV" },
+              { address: "", model: "", field: "payload_version", offset: 2, bytes: 1, signed: false, div: 1, key: "status" }];
+  var off = HEADER_BYTES;
+  sensors.slice().sort(function (a, b) { return a.address - b.address; }).forEach(function (s) {
+    var m = CATALOG[s.model];
+    m.fields.forEach(function (f) {
+      rows.push({ address: s.address, model: s.model, field: f.pad ? "(padding)" : f.name, offset: off, bytes: f.bytes, signed: !!f.signed, div: f.div || 1, pad: !!f.pad,
+        key: f.pad ? "" : (sensors.length > 1 ? m.prefix + "_" + s.address + "_" : "") + f.name });
+      off += f.bytes;
+    });
+  });
+  return rows;
+}
+
+// Short id of a configuration (same commands = same id), so a sheet can be matched to what was pushed.
+function configId(commands) {
+  var h = 0x811c9dc5, s = commands.join("\n");
+  for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return ("0000000" + h.toString(16)).slice(-8);
+}
+
+function csvCell(v) { v = v === undefined || v === null ? "" : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
+
+// One row per sensor, node details repeated on each row (easy to paste into a shared sheet).
+function deploymentCsv(profile, gen, node) {
+  var head = ["node_name", "dev_eui", "site", "firmware", "date", "config_id", "interval_min", "warmup_ms", "payload_bytes",
+              "address", "model", "model_label", "serial", "read", "ttt_s", "values", "dataconv", "payload_offset", "payload_bytes_sensor", "fields",
+              "formatter_type", "formatter_type_added", "formatter_sensor_config"];
+  var lines = [head.join(",")];
+  var off = HEADER_BYTES;
+  var fi = gen.formatterInfo;
+  profile.sensors.slice().sort(function (a, b) { return a.address - b.address; }).forEach(function (s) {
+    var m = CATALOG[s.model];
+    var fields = m.fields.filter(function (f) { return !f.pad; }).map(function (f) { return f.name + "(" + (f.signed ? "i" : "u") + 8 * f.bytes + (f.div > 1 ? "/" + f.div : "") + ")"; }).join(" ");
+    lines.push([node.name, node.id, node.site, node.firmware, node.date, gen.configId, profile.tdcMinutes, profile.warmupMs, gen.budget.bytes,
+      s.address, s.model, m.label, s.serial || "", s.mode === "concurrent" ? "C!" : "M!", sensorTtt(s), s.values !== undefined ? s.values : m.returns.length,
+      m.dataconv, off, m.bytes, fields, fi.types[s.model], fi.added.some(function (a) { return a.model === s.model; }) ? "yes" : "no",
+      "[" + fi.config.join(", ") + "]"].map(csvCell).join(","));
+    off += m.bytes;
+  });
+  return lines.join("\r\n") + "\r\n";
+}
+
+function esc(s) { return String(s === undefined || s === null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+
+function formatterSection(fi) {
+  var blocks = fi.added.map(function (a) {
+    var m = (/(    else if \(sensorType === N &&[\s\S]*?\n    \}\n)/.exec(fi.text.replace(new RegExp("sensorType === " + a.number + " &&"), "sensorType === N &&")) || [""])[0]
+      .replace("sensorType === N &&", "sensorType === " + a.number + " &&");
+    return "<h3>Type " + a.number + ": " + esc(a.label) + "</h3><p>In <code>parseSpecificSensor</code>, before <code>return ptr;</code>:</p><pre>" + esc(m) +
+      "</pre><p>In <code>getSensorPayloadLength</code>, before <code>return 0;</code>:</p><pre>" + esc((new RegExp("    if \\(sensorType === " + a.number + "\\) return [^\\n]*").exec(fi.text) || [""])[0]) + "</pre>";
+  }).join("");
+  return "<h2>Things Stack formatter for this node</h2><p>Start from the lab master formatter and make these changes (or paste the node's exported .js file into the device's own Uplink formatter):</p>" +
+    "<ul>" + (fi.changes.length ? fi.changes.map(function (c) { return "<li>" + esc(c) + "</li>"; }).join("") : "<li>No changes: the master works as is.</li>") + "</ul>" +
+    "<pre>var SENSOR_CONFIG = [" + fi.config.join(", ") + "];</pre>" + blocks;
+}
+
+// Self-contained printable page (open, then Print / Save as PDF).
+function deploymentSheet(profile, gen, node) {
+  var sens = profile.sensors.slice().sort(function (a, b) { return a.address - b.address; });
+  var sRows = sens.map(function (s) {
+    var m = CATALOG[s.model];
+    return "<tr><td>" + s.address + "</td><td>" + esc(m.label) + (m.learned ? " <i>(learned)</i>" : "") + "</td><td class=m>" + esc(s.serial || "-") + "</td><td>" + (s.mode === "concurrent" ? "C!" : "M!") +
+      "</td><td>" + esc(sensorTtt(s)) + "</td><td>" + esc(s.values !== undefined ? s.values : m.returns.length) + "</td><td class=m>" + esc(m.dataconv) + "</td><td class=chk></td></tr>";
+  }).join("");
+  var lRows = payloadLayout(profile.sensors).map(function (r) {
+    return "<tr" + (r.pad ? " class=pad" : "") + "><td>" + r.offset + (r.bytes > 1 ? "-" + (r.offset + r.bytes - 1) : "") + "</td><td>" + esc(r.address) + "</td><td class=m>" + esc(r.field) +
+      "</td><td>" + (r.signed ? "int" : "uint") + 8 * r.bytes + "</td><td>" + (r.div > 1 ? "/" + r.div : "") + "</td><td class=m>" + esc(r.key || "") + "</td></tr>";
+  }).join("");
+  var title = node.name || node.id || "SDI-12-LB node";
+  var info = [["Node name", node.name], ["DevEUI", node.id], ["Site", node.site], ["Firmware", node.firmware], ["Date", node.date], ["Config ID", gen.configId],
+              ["Interval", profile.tdcMinutes + " min"], ["12 V warm-up", profile.warmupMs + " ms"], ["Payload", gen.budget.bytes + " bytes, FPort 2, DR3"], ["Slots", gen.budget.slotsUsed + " of " + gen.budget.slotLimit]];
+  return "<!DOCTYPE html><html><head><meta charset=utf-8><title>" + esc(title) + " deployment record</title><style>" +
+    "body{font:12px/1.4 system-ui,sans-serif;margin:16mm;color:#000}h1{font-size:18px;margin:0 0 6px}h3{font-size:12px;margin:8px 0 2px}p{margin:4px 0}code{font:11px ui-monospace,Menlo,Consolas,monospace}h2{font-size:13px;margin:14px 0 4px}" +
+    "table{border-collapse:collapse;width:100%}th,td{border:1px solid #999;padding:3px 5px;text-align:left;vertical-align:top}th{background:#eee}" +
+    ".m,pre{font:11px ui-monospace,Menlo,Consolas,monospace}.chk{width:40px}.pad{color:#888}.info td:first-child{width:110px;font-weight:600}" +
+    "pre{border:1px solid #999;padding:6px;white-space:pre-wrap;margin:0}pre.code{font-size:9px;line-height:1.3;word-break:break-word}.appendix{margin-top:16px}@media print{body{margin:10mm}button{display:none}.appendix{break-before:page}pre{break-inside:auto}}</style></head><body>" +
+    "<button onclick='print()' style='float:right'>Print / Save as PDF</button><h1>" + esc(title) + "</h1><div style='margin:-4px 0 8px;color:#444'>SDI-12-LB deployment record</div>" +
+    "<table class=info>" + info.map(function (r) { return "<tr><td>" + esc(r[0]) + "</td><td class=m>" + esc(r[1] || "") + "</td></tr>"; }).join("") + "</table>" +
+    "<h2>Sensors</h2><table><tr><th>Addr</th><th>Model</th><th>Serial</th><th>Read</th><th>ttt s</th><th>Values</th><th>DATACONV</th><th>Installed</th></tr>" + sRows + "</table>" +
+    "<h2>Payload layout (byte offsets, big-endian)</h2><table><tr><th>Bytes</th><th>Addr</th><th>Field</th><th>Type</th><th>Scale</th><th>Formatter key</th></tr>" + lRows + "</table>" +
+    "<h2>AT commands</h2><pre>" + esc(gen.commands.join("\n")) + "</pre>" + formatterSection(gen.formatterInfo) +
+    "<h2>Notes</h2><div style='border:1px solid #999;height:60px'></div>" +
+    "<div class=appendix><h2>Appendix: Things Stack formatter for " + esc(title) + "</h2>" +
+    "<p>Complete node copy (config " + esc(gen.configId) + "). Paste into the device's Payload formatters, Uplink, Custom JavaScript formatter.</p>" +
+    "<pre class=code>" + esc(gen.formatter) + "</pre></div></body></html>";
+}
+
+// ---- Transport + AT client -----------------------------------------------------
+
+// A transport has: connect(), write(text), disconnect(), and sets .onLine = function(line).
+
+function AtClient(transport, opts) {
+  this.t = transport;
+  this.opts = opts || {};
+  this.eol = this.opts.eol !== undefined ? this.opts.eol : "\r\n";
+  this.timeoutMs = this.opts.timeoutMs || 3000;
+  this.pin = this.opts.pin || "";
+  this.pinFormat = this.opts.pinFormat || "{pin}";
+  this.log = this.opts.log || function () {};
+  this.collector = null;
+  this.chain = Promise.resolve();
+  this.closed = false;
+  this.cancel = null;
+  var self = this;
+  transport.onLine = function (raw) {
+    // The console shows every line exactly as received (untrimmed, blank lines too). Parsing uses the trimmed text.
+    self.log("<", raw.length === 0 ? "(blank line)" : raw);
+    var line = raw.trim();
+    if (line.length > 0 && self.collector) { self.collector(line); }
+  };
+}
+
+AtClient.prototype.setOptions = function (o) {
+  if (o.timeoutMs) { this.timeoutMs = o.timeoutMs; }
+  if (o.pin !== undefined) { this.pin = o.pin; }
+  if (o.pinFormat) { this.pinFormat = o.pinFormat; }
+  if (o.eol !== undefined) { this.eol = o.eol; }
+};
+
+// Serialized: one command in flight at a time. Resolves {ok, reply, warnings, raw}.
+// Called when the connection is lost: fails the command in flight and every later one at once,
+// so a dropped Bluetooth link is reported instead of looking like "no reply".
+AtClient.prototype.markClosed = function (why) {
+  this.closed = true;
+  if (this.cancel) { this.cancel(new Error(why || "Not connected: the connection was closed.")); }
+};
+
+AtClient.prototype.command = function (cmd, timeoutMs) {
+  var self = this;
+  if (self.closed) { return Promise.reject(new Error("Not connected: the connection was closed.")); }
+  var run = function () {
+    if (self.closed) { return Promise.reject(new Error("Not connected: the connection was closed.")); }
+    return self._run(cmd, timeoutMs || self.timeoutMs, false);
+  };
+  var p = self.chain.then(run, run);
+  self.chain = p.catch(function () {});
+  return p;
+};
+
+AtClient.prototype._run = function (cmd, timeoutMs, isRetry) {
+  var self = this;
+  return new Promise(function (resolve, reject) {
+    var raw = [];
+    var timer = setTimeout(function () {
+      self.collector = null;
+      reject(new Error("Timed out waiting for reply to " + cmd));
+    }, timeoutMs);
+    self.cancel = function (err) { clearTimeout(timer); self.collector = null; reject(err); };
+
+    self.collector = function (line) {
+      raw.push(line);
+      if (/incorrect password/i.test(line)) {
+        clearTimeout(timer);
+        self.collector = null;
+        if (isRetry) { reject(new Error("Node still reports an incorrect password after sending the PIN")); return; }
+        if (!self.pin) { reject(new Error("Node asked for the PIN. Enter it and run again.")); return; }
+        self.log("i", "Node asked for the PIN, sending it and retrying " + cmd);
+        self._sendPin().then(function () { return self._run(cmd, timeoutMs, true); }).then(resolve, reject);
+        return;
+      }
+      if (line === "OK" || /^AT_(PARAM_)?ERROR/i.test(line) || /^ERROR/i.test(line)) {
+        clearTimeout(timer);
+        self.collector = null;
+        var ok = (line === "OK");
+        var warnings = [];
+        var reply = [];
+        raw.forEach(function (l) {
+          if (l === "OK" || l === cmd) { return; }
+          if (/^Attention:/i.test(l)) { warnings.push(l); return; }
+          if (/^AT\+/.test(l)) { return; }               // echoed command
+          if (/^RETURN DATA:/i.test(l)) { return; }
+          if (/correct password/i.test(l)) { return; }
+          if (/^(RX on freq|TX on freq|rxTimeout|txTimeout)\b/i.test(l)) { return; }   // LoRa debug lines the node prints on its own
+          reply.push(l);
+        });
+        resolve({ ok: ok, reply: reply.join("\n").trim(), warnings: warnings, raw: raw });
+      }
+    };
+    self.log(">", cmd);
+    self.t.write(cmd + self.eol).catch(function (e) { clearTimeout(timer); self.collector = null; reject(e); });
+  });
+};
+
+// Send the PIN before anything else. Serialized with commands. Resolves {ok: true (accepted) | false (rejected) | null (no answer), note}.
+// The PIN line gets "Correct Password" / "Incorrect Password" and no OK.
+AtClient.prototype.unlock = function (timeoutMs) {
+  var self = this;
+  var run = function () {
+    if (self.closed) { return Promise.reject(new Error("Not connected: the connection was closed.")); }
+    if (!self.pin) { return Promise.resolve({ ok: null, note: "No PIN entered." }); }
+    return new Promise(function (resolve, reject) {
+      var done = function (ok, note) { clearTimeout(timer); self.collector = null; resolve({ ok: ok, note: note }); };
+      var timer = setTimeout(function () { done(null, "No answer to the PIN within " + Math.round((timeoutMs || 4000) / 1000) + " s."); }, timeoutMs || 4000);
+      self.cancel = function (err) { clearTimeout(timer); self.collector = null; reject(err); };
+      self.collector = function (line) {
+        if (/incorrect password/i.test(line)) { done(false, "The node rejected the PIN."); }
+        else if (/correct password/i.test(line)) { done(true, "PIN accepted."); }
+      };
+      self.log(">", "(PIN)");
+      self.t.write(self.pinFormat.replace("{pin}", self.pin) + self.eol).catch(function (e) { clearTimeout(timer); self.collector = null; reject(e); });
+    });
+  };
+  var p = self.chain.then(run, run);
+  self.chain = p.catch(function () {});
+  return p;
+};
+
+AtClient.prototype._sendPin = function () {
+  var self = this;
+  var line = self.pinFormat.replace("{pin}", self.pin);
+  self.log(">", "(PIN)");
+  return self.t.write(line + self.eol).then(function () { return sleep(400); });
+};
+
+// ---- Fake node -------------------------------------------------------------------
+// Mimics the replies we recorded from a real SDI-12-LB. Starts in the stale
+// "before cleanup" state we found on the bench, so the diff has something to show.
+// Replies for EMPTY DATACONV/DATACUT slots are guesses (the real text was not recorded).
+
+function FakeNode(opts) {
+  opts = opts || {};
+  this.latency = opts.latency !== undefined ? opts.latency : 15;
+  this.firmware = opts.firmware || "1.3.2";   // reply format of AT+VER=? is a guess
+  // Pretend sensors for the detection demo: 1 and 2 support concurrent mode, 3 does not,
+  // 5 is a model that is not in the catalog. Replies for an absent address are a guess (nothing).
+  this.sensors = opts.sensors || {
+    1: { id: "114METER   SLYX14100SX14000000530", c: { ttt: 1, n: 4 }, m: { ttt: 1, n: 3 }, data: "+1.19+20.5+16" },
+    2: { id: "214METER   SLYX14100SX14000000367", c: { ttt: 1, n: 4 }, m: { ttt: 1, n: 3 }, data: "+1.08+20.8+0" },
+    3: { id: "314METER   SLYX14100SX14000000536", c: null, m: { ttt: 1, n: 3 }, data: "+1.12+20.5+0" },
+    5: { id: "514METER   TER12 112T12-00024895", c: { ttt: 1, n: 3 }, m: { ttt: 1, n: 3 }, data: "+1812+21.3+2" }
+  };
+  if (opts.newSensorAt0) { this.sensors[0] = { id: "014METER   SLYX14100SX14000000999", c: { ttt: 1, n: 4 }, m: { ttt: 1, n: 3 }, data: "+1.31+19.4+3" }; }
+  this.requirePin = !!opts.requirePin;
+  this.fakePin = "123456";
+  this.authed = !this.requirePin;
+  this.onLine = null;
+  this.buf = "";
+  this.state = {
+    ALLDATAMOD: "0", DATAUP: "0", "12VT": "5000", TDC: "1200000", ADR: "1", DR: "0",
+    COMMAND: {}, DATACONV: {}, DATACUT: {}
+  };
+  var st = this.state;
+  var oldCmds = ["1C!,0,2,0", "2C!,0,2,0", "3C!,2,2,0", "1D0!,0,0,0", "2D0!,0,0,0", "3D0!,0,0,0"];
+  oldCmds.forEach(function (c, i) { st.COMMAND[slotName(i + 1)] = c; });
+  for (var i = 1; i <= 6; i++) { st.DATACONV[slotName(i)] = "1,2+2,2+3,2+4,2"; }
+  for (var j = 1; j <= 3; j++) { st.DATACUT[slotName(j)] = "32,2,1~32"; }
+}
+
+FakeNode.prototype.connect = function () { return Promise.resolve(); };
+FakeNode.prototype.disconnect = function () { return Promise.resolve(); };
+
+FakeNode.prototype.write = function (text) {
+  var self = this;
+  this.buf += text;
+  var parts = this.buf.split(/\r\n|\r|\n/);
+  this.buf = parts.pop();
+  parts.forEach(function (line) {
+    if (line.length === 0) { return; }
+    setTimeout(function () { self._handle(line.trim()); }, self.latency);
+  });
+  return Promise.resolve();
+};
+
+FakeNode.prototype._emit = function (lines) {
+  var self = this;
+  lines.forEach(function (l, i) {
+    setTimeout(function () { if (self.onLine) { self.onLine(l); } }, i * 3);
+  });
+};
+
+FakeNode.prototype._handle = function (line) {
+  var st = this.state;
+  if (line === this.fakePin) { this.authed = true; this._emit(["", "Correct Password"]); return; }
+  if (!this.authed) {
+    if (line === this.fakePin) { this.authed = true; this._emit(["Correct password"]); return; }
+    this._emit(["Incorrect password"]);
+    return;
+  }
+  var cf = /^AT\+CFGDEV=([^,]+),(\d+)(?:,(\d+))?$/i.exec(line);
+  if (cf) { this._cfgdev(line, cf[1], cf[3] === "1"); return; }
+  if (/^AT\+VER=\?$/i.test(line)) { this._emit(["Image Version: v" + this.firmware, "OK"]); return; }
+  var m = /^AT\+([A-Z0-9]+)(?:=(.*))?$/i.exec(line);
+  if (!m) { this._emit(["AT_ERROR"]); return; }
+  var name = m[1].toUpperCase();
+  var val = m[2];
+  var query = (val === "?");
+
+  var slot = /^(COMMAND|DATACONV|DATACUT)([1-9A-F])$/.exec(name);
+  if (slot) {
+    var kind = slot[1], sn = slot[2];
+    if (query) {
+      var v = st[kind][sn];
+      if (v === undefined) { v = (kind === "COMMAND") ? "NULL,0,0,0" : (kind === "DATACUT" ? "NULL,0,0" : "NULL"); }
+      this._emit([v + "     ", "OK"]);
+    } else { st[kind][sn] = val; this._emit(["OK"]); }
+    return;
+  }
+  if (name === "CMDEAR") {
+    var r = /^(\d+),(\d+)$/.exec(val || "");
+    if (!r) { this._emit(["AT_PARAM_ERROR"]); return; }
+    for (var n = parseInt(r[1], 10); n <= parseInt(r[2], 10); n++) {
+      delete st.COMMAND[slotName(n)]; delete st.DATACONV[slotName(n)]; delete st.DATACUT[slotName(n)];
+    }
+    this._emit(["OK"]);
+    return;
+  }
+  if (name in st && typeof st[name] === "string") {
+    if (query) { this._emit([st[name], "OK"]); return; }
+    var out = [];
+    if (name === "DR" && st.ADR !== "0") { out.push("Attention:Take effect after AT+ADR=0"); }
+    st[name] = val;
+    out.push("OK");
+    this._emit(out);
+    return;
+  }
+  this._emit(["AT_ERROR"]);
+};
+
+// Single-command sensor access, like the real AT+CFGDEV: echo, "RETURN DATA:", the replies, OK.
+FakeNode.prototype._cfgdev = function (echo, cmd, useD0) {
+  var a = cmd.charAt(0);
+  var s = this.sensors[a];
+  var op = cmd.slice(1);
+  var out = [echo, "RETURN DATA:"];
+  var pad3 = function (n) { return ("000" + n).slice(-3); };
+  if (s) {
+    if (op === "I!") { out.push(s.id); }
+    else if (op === "C!" && s.c) {
+      out.push(a + pad3(s.c.ttt) + ("00" + s.c.n).slice(-2));
+      if (useD0) { out.push(a + s.data); }
+    } else if (op === "M!" && s.m) {
+      out.push(a + pad3(s.m.ttt) + s.m.n);
+      if (useD0) { out.push(a + s.data); }
+    } else if (op === "D0!") { out.push(a); }
+    else if (/^A\d!$/.test(op)) {
+      var nb = op.charAt(1);
+      if (!this.sensors[nb]) {
+        delete this.sensors[a];
+        s.id = nb + s.id.slice(1);
+        this.sensors[nb] = s;
+        out.push(nb);
+      }
+    }
+  }
+  out.push("OK");
+  var self = this;
+  setTimeout(function () { self._emit(out); }, 5);
+};
+
+// ---- Firmware ---------------------------------------------------------------------------
+
+var MIN_FIRMWARE = [1, 3, 0];   // AT+DATACONV and the AT+COMMANDx "send D0 = 2" option need v1.3.0
+
+function parseVersion(text) {
+  var m = /v?(\d+)\.(\d+)\.(\d+)/.exec(text || "");
+  return m ? [parseInt(m[1], 10), parseInt(m[2], 10), parseInt(m[3], 10)] : null;
+}
+function versionAtLeast(v, min) {
+  for (var i = 0; i < 3; i++) { if (v[i] !== min[i]) { return v[i] > min[i]; } }
+  return true;
+}
+// Returns {version: "1.3.2"|null, ok: true|false|null, text}. Only reads; never throws for a missing reply.
+// A PIN error is rethrown so the caller can say the PIN is needed.
+async function readFirmware(client) {
+  // The first command after the button press can wait several seconds: the node sends its own uplink first.
+  var r;
+  for (var attempt = 0; attempt < 2 && !r; attempt++) {
+    try { r = await client.command("AT+VER=?", 10000); }
+    catch (e) {
+      if (/PIN|incorrect password|Not connected/i.test(e.message)) { throw e; }
+      client.log("!", e.message + (attempt === 0 ? " (retrying once)" : ""));
+      if (attempt === 1) { return { version: null, ok: null, text: e.message }; }
+    }
+  }
+  var v = parseVersion(r.reply);
+  if (!v) { return { version: null, ok: null, text: r.reply || r.raw.join(" | ") }; }
+  return { version: v.join("."), ok: versionAtLeast(v, MIN_FIRMWARE), text: r.reply };
+}
+
+// ---- Sensor detection ---------------------------------------------------------------------
+
+function parseId(reply, address) {
+  var m = /^(.)(\d{2})(.{8})(.{6})(.{3})(.*)$/.exec((reply || "").replace(/^\s+/, "").split("\n")[0].replace(/\s+$/, ""));
+  if (!m || m[1] !== String(address)) { return null; }
+  return { address: address, sdi12Version: m[2], vendor: m[3].trim(), model: m[4].trim(), firmware: m[5], serial: m[6].trim(), raw: m[0] };
+}
+
+function findCatalogModel(idModel) {
+  var keys = Object.keys(CATALOG);
+  for (var i = 0; i < keys.length; i++) { if (CATALOG[keys[i]].idModel === idModel) { return keys[i]; } }
+  return null;
+}
+
+function countNumbers(line) {
+  var m = (line || "").match(/[+-][0-9]*\.?[0-9]+/g);
+  return m ? m.length : 0;
+}
+
+// A single AT+CFGDEV start-and-read test. Returns null when the node gives no usable reply.
+async function tryCfgdev(client, cmd, timeoutMs) {
+  try { return await client.command(cmd, timeoutMs); }
+  catch (e) {
+    if (/^Timed out/.test(e.message)) { return null; }   // no answer: treat as "nothing there"
+    throw e;                                              // PIN problems, a closed connection, write errors: never hide these
+  }
+}
+
+function parseStart(line, address, kind) {
+  var re = kind === "C" ? /^(.)(\d{3})(\d{2})$/ : /^(.)(\d{3})(\d)$/;
+  var m = re.exec((line || "").trim());
+  if (!m || m[1] !== String(address)) { return null; }
+  return { ttt: parseInt(m[2], 10), declared: parseInt(m[3], 10) };
+}
+
+// kind "C" or "M": start, wait, and read in one command (the node loses a pending result between commands).
+async function testRead(client, address, kind, timeoutMs) {
+  var r = await tryCfgdev(client, "AT+CFGDEV=" + address + kind + "!,3,1", timeoutMs);
+  if (!r) { return { ok: false, note: "no reply" }; }
+  var lines = r.reply.split("\n").map(function (l) { return l.trim(); }).filter(function (l) { return l.length > 0; });
+  var start = parseStart(lines[0], address, kind);
+  var dataLine = null;
+  lines.forEach(function (l) { if (l.charAt(0) === String(address) && /[+-][0-9]/.test(l)) { dataLine = l; } });
+  if (!start) { return { ok: false, note: "start reply not understood: " + (lines[0] || "(empty)") }; }
+  if (start.declared === 0) { return { ok: false, note: "sensor reported 0 values" }; }
+  if (!dataLine) { return { ok: false, note: "no data after the start reply", ttt: start.ttt, declared: start.declared }; }
+  return { ok: true, ttt: start.ttt, declared: start.declared, values: countNumbers(dataLine), data: dataLine };
+}
+
+async function probeAddress(client, address, timeoutMs, idTimeoutMs, knownId) {
+  var res = { address: address, present: false };
+  var id = knownId || null;
+  if (!id) {
+    var idr = await tryCfgdev(client, "AT+CFGDEV=" + address + "I!,0", idTimeoutMs || timeoutMs);
+    id = idr ? parseId(idr.reply, address) : null;
+  }
+  if (!id) { return res; }
+  res.present = true;
+  res.id = id;
+  res.catalogModel = findCatalogModel(id.model);
+
+  var c = await testRead(client, address, "C", timeoutMs);
+  res.concurrent = c;
+  if (c.ok) { res.mode = "concurrent"; res.ttt = c.ttt; res.values = c.values; res.declared = c.declared; res.data = c.data; return res; }
+  var m = await testRead(client, address, "M", timeoutMs);
+  res.sequential = m;
+  if (m.ok) { res.mode = "sequential"; res.ttt = m.ttt; res.values = m.values; res.declared = m.declared; res.data = m.data; return res; }
+  res.mode = null;
+  return res;
+}
+
+// Change a sensor's address (aAb!). Only the sensor answering at `from` is addressed, so the caller
+// must make sure just one sensor is at that address (new sensors all ship at 0).
+// Safety checks: the sensor must answer at `from`, `to` must be empty, and after the change the same
+// serial must answer at `to`. If something still answers at `from`, a second sensor shares that address.
+async function readdressSensor(client, from, to, idTimeoutMs, timeoutMs, o) {
+  o = o || {};   // before: id already read at `from` (skips one identify); skipFreeCheck: `to` is known to be empty; checkOld: look for a second sensor at `from` (default true)
+  if (!(to >= 0 && to <= 9) || to % 1 !== 0) { return { ok: false, note: "The new address must be 0-9 (0 = factory default; the config uses 1-6)." }; }
+  if (from === to) { return { ok: false, note: "The sensor is already at address " + to + "." }; }
+  var before = o.before || null;
+  if (!before) {
+    var r0 = await tryCfgdev(client, "AT+CFGDEV=" + from + "I!,0", idTimeoutMs);
+    before = r0 ? parseId(r0.reply, from) : null;
+  }
+  if (!before) { return { ok: false, note: "Nothing answered at address " + from + "." }; }
+  if (!o.skipFreeCheck) {
+    var rt = await tryCfgdev(client, "AT+CFGDEV=" + to + "I!,0", idTimeoutMs);
+    if (rt && parseId(rt.reply, to)) { return { ok: false, note: "A sensor already answers at address " + to + ". Pick a free address." }; }
+  }
+  var rc = await tryCfgdev(client, "AT+CFGDEV=" + from + "A" + to + "!,0", timeoutMs || idTimeoutMs);
+  if (!rc || !rc.ok) { return { ok: false, note: "The node did not confirm the address change (" + (rc ? rc.raw.join(" | ") : "no reply") + "). Check the sensor before continuing." }; }
+  if (o.verify === false) {
+    // Quick: trust the sensor's own reply (it answers with its new address) instead of identifying it again.
+    if (rc.reply.trim().split("\n")[0].trim() !== String(to)) { return { ok: false, note: "The sensor replied '" + rc.reply.trim() + "' instead of its new address " + to + ". Check it with a scan." }; }
+    var moved = {}; Object.keys(before).forEach(function (k) { moved[k] = before[k]; }); moved.address = to;
+    return { ok: true, serial: before.serial, from: from, to: to, id: moved, stillAtOld: false, quick: true, note: "" };
+  }
+  var r1 = await tryCfgdev(client, "AT+CFGDEV=" + to + "I!,0", idTimeoutMs);
+  var after = r1 ? parseId(r1.reply, to) : null;
+  if (!after) { return { ok: false, note: "The sensor did not answer at the new address " + to + " (or several sensors answered at once). It may still be at " + from + ", or its change may not have been saved." }; }
+  if (after.serial !== before.serial) { return { ok: false, note: "A different sensor (serial " + after.serial + ") answers at " + to + "; expected " + before.serial + "." }; }
+  var stillThere = false;
+  if (o.checkOld !== false) {
+    var r2 = await tryCfgdev(client, "AT+CFGDEV=" + from + "I!,0", idTimeoutMs);
+    stillThere = !!(r2 && parseId(r2.reply, from));
+  }
+  return { ok: true, serial: before.serial, from: from, to: to, id: after, stillAtOld: stillThere,
+           note: stillThere ? "Another sensor still answers at address " + from + " (two sensors were sharing it). Address it next." : "" };
+}
+
+// Quick: identify only (no C!/M! test). Known models get their catalog defaults; unknown ones have no mode yet.
+async function identifyAddress(client, address, idTimeoutMs) {
+  var res = { address: address, present: false, quick: true };
+  var idr = await tryCfgdev(client, "AT+CFGDEV=" + address + "I!,0", idTimeoutMs);
+  var id = idr ? parseId(idr.reply, address) : null;
+  if (!id) { return res; }
+  res.present = true; res.id = id; res.catalogModel = findCatalogModel(id.model);
+  if (res.catalogModel) { var m = CATALOG[res.catalogModel]; res.mode = "concurrent"; res.ttt = m.ttt; res.values = m.returns.length; }
+  else { res.mode = null; }
+  return res;
+}
+
+async function detectSensors(client, addresses, timeoutMs, progress, idTimeoutMs, quick) {
+  var out = [];
+  for (var i = 0; i < addresses.length; i++) {
+    if (progress) { progress(i, addresses.length, addresses[i]); }
+    out.push(quick ? await identifyAddress(client, addresses[i], idTimeoutMs) : await probeAddress(client, addresses[i], timeoutMs, idTimeoutMs));
+  }
+  if (progress) { progress(addresses.length, addresses.length, null); }
+  return out;
+}
+
+// Parse "0-3,5" into [0,1,2,3,5] (single-digit SDI-12 addresses 0-9).
+function parseAddressList(text) {
+  var out = {};
+  String(text).split(",").forEach(function (part) {
+    var m = /^\s*(\d)\s*(?:-\s*(\d)\s*)?$/.exec(part);
+    if (!m) { return; }
+    var a = parseInt(m[1], 10), b = m[2] !== undefined ? parseInt(m[2], 10) : a;
+    for (var n = Math.min(a, b); n <= Math.max(a, b); n++) { if (n >= 0 && n <= 9) { out[n] = true; } }
+  });
+  return Object.keys(out).map(Number).sort(function (x, y) { return x - y; });
+}
+
+// Detected, catalogued, working sensors -> profile sensor entries (with the facts we learned).
+function sensorsFromDetection(results) {
+  var sensors = [];
+  results.forEach(function (r) {
+    if (!r.present || !r.catalogModel || !r.mode) { return; }
+    if (!(r.address >= 1 && r.address <= 6)) { return; }   // formatter supports 1-6; others need re-addressing
+    sensors.push({ address: r.address, model: r.catalogModel, mode: r.mode, serial: r.id.serial, ttt: r.ttt, values: r.values });
+  });
+  return sensors;
+}
+
+// ---- Read, diff, push, verify -------------------------------------------------------
+
+var SETTING_KEYS = ["ALLDATAMOD", "DATAUP", "12VT", "TDC", "ADR", "DR"];
+
+function isEmptyReply(s) {
+  s = (s || "").trim();
+  return s === "" || /^NULL\b/i.test(s) || /^[0,+\s]*$/.test(s);
+}
+
+async function queryValue(client, key) {
+  var r = await client.command("AT+" + key + "=?");
+  if (!r.ok) { throw new Error("AT+" + key + "=? failed: " + r.raw.join(" | ")); }
+  return r.reply;
+}
+
+async function readNodeState(client, progress) {
+  var state = { settings: {}, slots: [] };
+  var total = SETTING_KEYS.length + SLOT_COUNT * 3;
+  var done = 0;
+  for (var i = 0; i < SETTING_KEYS.length; i++) {
+    state.settings[SETTING_KEYS[i]] = await queryValue(client, SETTING_KEYS[i]);
+    if (progress) { progress(++done, total); }
+  }
+  for (var n = 1; n <= SLOT_COUNT; n++) {
+    var nm = slotName(n);
+    var slot = { n: n };
+    slot.command = await queryValue(client, "COMMAND" + nm);
+    if (progress) { progress(++done, total); }
+    slot.dataconv = await queryValue(client, "DATACONV" + nm);
+    if (progress) { progress(++done, total); }
+    slot.datacut = await queryValue(client, "DATACUT" + nm);
+    if (progress) { progress(++done, total); }
+    state.slots.push(slot);
+  }
+  return state;
+}
+
+function sameValue(current, desired) {
+  var c = (current || "").trim();
+  return c === desired || c.split(/\s+/)[0] === desired;
+}
+
+// Rows: {group, label, current, desired, status} where status is ok | change | new | stale
+function diffState(state, expected) {
+  var rows = [];
+  SETTING_KEYS.forEach(function (k) {
+    var cur = state.settings[k];
+    rows.push({ group: "Settings", label: k, current: cur, desired: expected.settings[k], status: sameValue(cur, expected.settings[k]) ? "ok" : "change" });
+  });
+  expected.slots.forEach(function (ex) {
+    var cur = state.slots[ex.n - 1];
+    var nm = slotName(ex.n);
+    pushSlotRow(rows, "COMMAND" + nm, cur.command, ex.command);
+    pushSlotRow(rows, "DATACONV" + nm, cur.dataconv, ex.dataconv);
+    // DATACUT is never part of our config: anything non-empty is leftover.
+    pushSlotRow(rows, "DATACUT" + nm, cur.datacut, null);
+  });
+  return rows;
+}
+
+function pushSlotRow(rows, label, current, desired) {
+  var curEmpty = isEmptyReply(current);
+  var row = { group: "Slots", label: label, current: (current || "").trim(), desired: desired === null ? "(empty)" : desired, status: "ok" };
+  if (desired === null) {
+    if (!curEmpty) { row.status = "stale"; }
+  } else if (curEmpty) {
+    row.status = "new";
+  } else if (!sameValue(current, desired)) {
+    row.status = "change";
+  }
+  rows.push(row);
+}
+
+function summarize(rows) {
+  var s = { ok: 0, change: 0, new: 0, stale: 0 };
+  rows.forEach(function (r) { s[r.status]++; });
+  return s;
+}
+
+async function pushCommands(client, commands, progress) {
+  var warnings = [];
+  for (var i = 0; i < commands.length; i++) {
+    var r = await client.command(commands[i]);
+    if (!r.ok) { throw new Error(commands[i] + " failed: " + r.raw.join(" | ")); }
+    r.warnings.forEach(function (w) { warnings.push(commands[i] + ": " + w); });
+    if (progress) { progress(i + 1, commands.length, commands[i]); }
+  }
+  return warnings;
+}
+
+if (typeof module !== "undefined") {
+  module.exports = {
+    CATALOG: CATALOG, generateConfig: generateConfig, buildSlots: buildSlots, validateProfile: validateProfile,
+    AtClient: AtClient, FakeNode: FakeNode, readNodeState: readNodeState, diffState: diffState, summarize: summarize,
+    pushCommands: pushCommands, isEmptyReply: isEmptyReply, slotName: slotName, sleep: sleep, setFormatterTemplate: function (t) { FORMATTER_TEMPLATE = t; },
+    readFirmware: readFirmware, parseVersion: parseVersion, versionAtLeast: versionAtLeast,
+    parseId: parseId, probeAddress: probeAddress, detectSensors: detectSensors, parseAddressList: parseAddressList,
+    sensorsFromDetection: sensorsFromDetection, findCatalogModel: findCatalogModel, testRead: testRead, readdressSensor: readdressSensor, identifyAddress: identifyAddress, draftFromModel: draftFromModel, blankDraft: blankDraft,
+    parseValues: parseValues, proposeModel: proposeModel, addReading: addReading, checkModel: checkModel, registerModel: registerModel,
+    exportModels: exportModels, payloadLayout: payloadLayout, deploymentCsv: deploymentCsv, deploymentSheet: deploymentSheet, configId: configId, importModels: importModels, encodeValues: encodeValues, generateFormatter: generateFormatter, buildFormatter: buildFormatter
+  };
+}
+// ==== CORE END ====

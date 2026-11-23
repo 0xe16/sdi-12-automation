@@ -88,3 +88,76 @@ Notes: a window that starts mid-record prints a bare slot number (`0001 `) with 
 - Settings (ADR, DR, commands) survive a reset.
 - AT+CMDEAR=m,n clears COMMAND, DATACUT and DATACONV for slots m..n.
 - A command that dumps the full config exists (confirm which).
+
+## Later bench sessions (2026-11-17/18, US915 v1.3.2, over Web Bluetooth)
+
+PIN flow (a command before the PIN is refused; the PIN line gets no OK):
+```
+> AT+VER=?
+< Incorrect Password
+> (PIN)
+< Correct Password
+> AT+VER=?
+< US915 v1.3.2
+< OK
+```
+Unsolicited lines the node prints at any time (show them, but don't treat them as replies). A blank line also comes before most OKs:
+```
+< ***** UpLinkCounter= 12 *****
+< TX on freq 904.700 MHz at DR 3
+< txDone
+< RX on freq 923.300 MHz at DR 8
+< rxTimeout
+```
+Empty slots: `AT+COMMANDx=?` -> `NULL,0,0,0`, `AT+DATACONVx=?` -> `0,0`, `AT+DATACUTx=?` -> `0,0,0`. Lowercase or numeric slot names (`AT+COMMANDf`, `AT+COMMAND15`) -> `AT_ERROR`. Typo command -> `AT_PARAM_ERROR`.
+
+No sensor at an address (~6 s, then OK with no data):
+```
+> AT+CFGDEV=7I!,0
+< AT+CFGDEV=7I!,0
+< RETURN DATA:
+< OK
+```
+Concurrent test in one command (start, wait 3 s, read D0):
+```
+> AT+CFGDEV=1C!,3,1
+< AT+CFGDEV=1C!,3,1
+< RETURN DATA:
+< 100104
+< 1+1.22+18.9+16
+< OK
+```
+Sequential test (note the bare "1" service request line):
+```
+> AT+CFGDEV=1M!,3,1
+< RETURN DATA:
+< 10014
+< 1
+< 1+1.22+18.8+16
+< OK
+```
+Address change (the sensor answers with its new address):
+```
+> AT+CFGDEV=1A4!,0
+< AT+CFGDEV=1A4!,0
+< RETURN DATA:
+< 4
+< OK
+> AT+CFGDEV=4I!,0
+< 414METER   SLYX14100SX14000000530
+< OK
+```
+Address query with three sensors on the wire returned only `3` (unreliable).
+
+Stored records:
+```
+> AT+PLDTA=10,0
+< Stop Tx events when read sensor data
+< 0001
+< 0002-0004 2026/11/17 21:31:45 27 0e 2e 01 00 7b 00 bd 00 10 00 00 00 6c 00 be 00 00 00 00 00 6f 00 be 00 00 00 00
+< Start Tx events
+< OK
+```
+(Long records can wrap onto a second line in the BLE output. Timestamps are UTC.)
+
+Push of a 3-sensor concurrent config: 16 commands, each answered with a blank line and OK; `AT+DR=3` also prints `Attention:Take effect after AT+ADR=0`. Read-back of all 51 settings took about 4 s.
