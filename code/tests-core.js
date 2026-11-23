@@ -563,3 +563,49 @@ test("hand-made and edited models: padding fields, copies of built-ins, no senso
   assert.ok(c.warnings.some(function (w) { return /No ID model/.test(w); }));
   delete core.CATALOG[k];
 });
+
+// ---- Radio status lines (bench v1.3.2): the node prints these around every uplink, in the middle of any reply ----
+
+test("radio status lines are recognized; sensor replies and command output are not", function () {
+  ["***** UpLinkCounter= 12 *****", "TX on freq 904.700 MHz at DR 3", "txDone", "RX on freq 923.300 MHz at DR 8", "rxTimeout"]
+    .forEach(function (l) { assert.ok(core.isRadioNoise(l), l); });
+  ["1200000", "1+1.19+20.5+16", "100104", "1", "114METER   SLYX14100SX14000000530", "Stop Tx events when read sensor data",
+    "Start Tx events", "Attention:Take effect after AT+ADR=0", "US915 v1.3.2"]
+    .forEach(function (l) { assert.ok(!core.isRadioNoise(l), l); });
+});
+
+test("radio lines before every reply: settings value, identify and C! test are unaffected", async function () {
+  var node = new core.FakeNode({ latency: 1, radioNoiseEvery: 1 });
+  var client = new core.AtClient(node, { timeoutMs: 2000 });
+  var r = await client.command("AT+TDC=?");
+  assert.strictEqual(r.reply, "1200000");
+  var res = await core.probeAddress(client, 1, 2000, 2000);
+  assert.strictEqual(res.present, true);
+  assert.strictEqual(res.id.serial, "SX14000000530");
+  assert.strictEqual(res.mode, "concurrent");
+  assert.strictEqual(res.values, 3);
+  var q = await core.identifyAddress(client, 2, 2000);
+  assert.strictEqual(q.present, true);
+});
+
+test("radio lines every few replies: push then verify is still all green", async function () {
+  var node = new core.FakeNode({ latency: 1, radioNoiseEvery: 3 });
+  var client = new core.AtClient(node, { timeoutMs: 2000 });
+  var c = core.generateConfig(three);
+  await core.pushCommands(client, c.commands);
+  var s = core.summarize(core.diffState(await core.readNodeState(client), c.expected));
+  assert.deepStrictEqual(s, { ok: 51, change: 0, new: 0, stale: 0 });
+  assert.ok(node.uplinks > 10);
+});
+
+test("fake node answers like the real one: version text, empty slots, blank line before OK", async function () {
+  var node = new core.FakeNode({ latency: 1 });
+  var lines = [];
+  var client = new core.AtClient(node, { timeoutMs: 1000, log: function (dir, l) { if (dir === "<") { lines.push(l); } } });
+  var v = await core.readFirmware(client);
+  assert.strictEqual(v.text, "US915 v1.3.2");
+  assert.strictEqual(v.version, "1.3.2");
+  assert.ok(lines.indexOf("(blank line)") >= 0);
+  assert.strictEqual((await client.command("AT+DATACONV9=?")).reply, "0,0");
+  assert.strictEqual((await client.command("AT+DATACUT9=?")).reply, "0,0,0");
+});

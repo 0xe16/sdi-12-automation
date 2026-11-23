@@ -523,6 +523,18 @@ function deploymentSheet(profile, gen, node) {
 
 // A transport has: connect(), write(text), disconnect(), and sets .onLine = function(line).
 
+// Status lines the node prints on its own around every uplink (bench, v1.3.2). They can arrive in the middle
+// of any reply, so they are shown in the console but never treated as part of a reply.
+var RADIO_NOISE = [
+  /^\*+\s.*\s\*+$/,                       // ***** UpLinkCounter= 12 *****
+  /^(TX|RX) on freq\b/i,                    // TX on freq 904.700 MHz at DR 3
+  /^(tx|rx)(Done|Timeout|Error)\b/i         // txDone, rxTimeout, ...
+];
+function isRadioNoise(line) {
+  for (var i = 0; i < RADIO_NOISE.length; i++) { if (RADIO_NOISE[i].test(line)) { return true; } }
+  return false;
+}
+
 function AtClient(transport, opts) {
   this.t = transport;
   this.opts = opts || {};
@@ -604,7 +616,7 @@ AtClient.prototype._run = function (cmd, timeoutMs, isRetry) {
           if (/^AT\+/.test(l)) { return; }               // echoed command
           if (/^RETURN DATA:/i.test(l)) { return; }
           if (/correct password/i.test(l)) { return; }
-          if (/^(RX on freq|TX on freq|rxTimeout|txTimeout)\b/i.test(l)) { return; }   // LoRa debug lines the node prints on its own
+          if (isRadioNoise(l)) { return; }               // LoRa status lines the node prints on its own
           reply.push(l);
         });
         resolve({ ok: ok, reply: reply.join("\n").trim(), warnings: warnings, raw: raw });
@@ -647,14 +659,17 @@ AtClient.prototype._sendPin = function () {
 };
 
 // ---- Fake node -------------------------------------------------------------------
-// Mimics the replies we recorded from a real SDI-12-LB. Starts in the stale
+// Mimics the replies we recorded from a real SDI-12-LB (v1.3.2). Starts in the stale
 // "before cleanup" state we found on the bench, so the diff has something to show.
-// Replies for EMPTY DATACONV/DATACUT slots are guesses (the real text was not recorded).
+// opts.radioNoiseEvery = n: before every n-th reply, print the LoRa status lines the real node prints around an uplink.
 
 function FakeNode(opts) {
   opts = opts || {};
   this.latency = opts.latency !== undefined ? opts.latency : 15;
-  this.firmware = opts.firmware || "1.3.2";   // reply format of AT+VER=? is a guess
+  this.firmware = opts.firmware || "1.3.2";
+  this.radioNoiseEvery = opts.radioNoiseEvery || 0;
+  this.replies = 0;
+  this.uplinks = 0;
   // Pretend sensors for the detection demo: 1 and 2 support concurrent mode, 3 does not,
   // 5 is a model that is not in the catalog. Replies for an absent address are a guess (nothing).
   this.sensors = opts.sensors || {
@@ -697,6 +712,15 @@ FakeNode.prototype.write = function (text) {
 
 FakeNode.prototype._emit = function (lines) {
   var self = this;
+  // Real node: a blank line comes before the OK.
+  var okAt = lines.lastIndexOf("OK");
+  if (okAt >= 0) { lines = lines.slice(0, okAt).concat(["", "OK"], lines.slice(okAt + 1)); }
+  this.replies++;
+  if (this.radioNoiseEvery && this.replies % this.radioNoiseEvery === 0) {
+    this.uplinks++;
+    lines = ["***** UpLinkCounter= " + this.uplinks + " *****", "TX on freq 904.700 MHz at DR 3", "txDone",
+      "RX on freq 923.300 MHz at DR 8", "rxTimeout"].concat(lines);
+  }
   lines.forEach(function (l, i) {
     setTimeout(function () { if (self.onLine) { self.onLine(l); } }, i * 3);
   });
@@ -705,14 +729,10 @@ FakeNode.prototype._emit = function (lines) {
 FakeNode.prototype._handle = function (line) {
   var st = this.state;
   if (line === this.fakePin) { this.authed = true; this._emit(["", "Correct Password"]); return; }
-  if (!this.authed) {
-    if (line === this.fakePin) { this.authed = true; this._emit(["Correct password"]); return; }
-    this._emit(["Incorrect password"]);
-    return;
-  }
+  if (!this.authed) { this._emit(["Incorrect Password"]); return; }
   var cf = /^AT\+CFGDEV=([^,]+),(\d+)(?:,(\d+))?$/i.exec(line);
   if (cf) { this._cfgdev(line, cf[1], cf[3] === "1"); return; }
-  if (/^AT\+VER=\?$/i.test(line)) { this._emit(["Image Version: v" + this.firmware, "OK"]); return; }
+  if (/^AT\+VER=\?$/i.test(line)) { this._emit(["US915 v" + this.firmware, "OK"]); return; }
   var m = /^AT\+([A-Z0-9]+)(?:=(.*))?$/i.exec(line);
   if (!m) { this._emit(["AT_ERROR"]); return; }
   var name = m[1].toUpperCase();
@@ -724,7 +744,7 @@ FakeNode.prototype._handle = function (line) {
     var kind = slot[1], sn = slot[2];
     if (query) {
       var v = st[kind][sn];
-      if (v === undefined) { v = (kind === "COMMAND") ? "NULL,0,0,0" : (kind === "DATACUT" ? "NULL,0,0" : "NULL"); }
+      if (v === undefined) { v = (kind === "COMMAND") ? "NULL,0,0,0" : (kind === "DATACUT" ? "0,0,0" : "0,0"); }   // real empty-slot replies
       this._emit([v + "     ", "OK"]);
     } else { st[kind][sn] = val; this._emit(["OK"]); }
     return;
@@ -1063,7 +1083,7 @@ if (typeof module !== "undefined") {
     pushCommands: pushCommands, isEmptyReply: isEmptyReply, slotName: slotName, sleep: sleep, setFormatterTemplate: function (t) { FORMATTER_TEMPLATE = t; },
     readFirmware: readFirmware, parseVersion: parseVersion, versionAtLeast: versionAtLeast,
     parseId: parseId, probeAddress: probeAddress, detectSensors: detectSensors, parseAddressList: parseAddressList,
-    sensorsFromDetection: sensorsFromDetection, findCatalogModel: findCatalogModel, testRead: testRead, readdressSensor: readdressSensor, identifyAddress: identifyAddress, draftFromModel: draftFromModel, blankDraft: blankDraft,
+    sensorsFromDetection: sensorsFromDetection, isRadioNoise: isRadioNoise, findCatalogModel: findCatalogModel, testRead: testRead, readdressSensor: readdressSensor, identifyAddress: identifyAddress, draftFromModel: draftFromModel, blankDraft: blankDraft,
     parseValues: parseValues, proposeModel: proposeModel, addReading: addReading, checkModel: checkModel, registerModel: registerModel,
     exportModels: exportModels, payloadLayout: payloadLayout, deploymentCsv: deploymentCsv, deploymentSheet: deploymentSheet, configId: configId, importModels: importModels, encodeValues: encodeValues, generateFormatter: generateFormatter, buildFormatter: buildFormatter
   };
