@@ -1,50 +1,103 @@
-# SDI-12 node setup interface (WRC LoRaWAN pipeline)
+# Handoff: accessible SDI-12 node setup tool
 
-Self-contained handoff. Written 2026-11-17 from a long working session. Companion material in this folder: `fixtures/` (real logs and payload vectors) and `reference/` (the working Things Stack payload formatter and its test).
-NEVER put AppKeys, AT PINs, API keys or credentials in this repo, in profiles, in fixtures, or in exported deployment records.
+You are picking up a working tool and turning it into a version that **other labs and non-technical people** can use, **without losing any functionality**. This file is the full context. Read it all before changing code.
+
+This file merges two handoffs: the 2026-11-23 "accessible version" handoff (the base, and the one to follow where they differ) and the original 2026-11-17 handoff (kept where it adds rules, findings or scope the newer one does not cover).
 
 ## How to work with me (the user)
-- Consult me on every recommendation or decision. Present options with a recommendation and wait; do not silently choose. This includes tooling (build tool, framework, test runner), schema shape, UX choices, and anything in "Deferred" below.
+
+- **Consult me on every recommendation or decision.** Present options with a short recommendation and wait for my answer. Do not silently choose. This includes tooling, schema shape, UX choices, and anything under "Open decisions" or "Deferred".
+- Keep things simple. When I've asked for a simpler approach before, the simpler one won (example: configs are saved as files only; a load-by-ID library was built and then removed).
 - I test hardware by hand (Dragino node over Bluetooth, real sensors). You cannot touch the node. When you need behavior you haven't seen, ask me to run specific AT commands and paste the console output.
 - Keep a running list of things you could not verify, and tell me at the end of each task.
+- Never put AT PINs, AppKeys, API keys or DevEUI lists in code, test fixtures, logs, exported records or committed files.
 
 ## Goal
-A web app that automates and abstracts configuring a Dragino SDI-12-LB/LS LoRaWAN node (US915, The Things Stack Sandbox) with SDI-12 sensors for field deployment, replacing the manual AT-command process.
-Pipeline: SDI-12 sensors -> Dragino SDI-12-LB -> LoRaWAN -> The Things Stack -> ThingsBoard.
 
-## Users and platform (decided)
-- Lab members only, in the field. Internet is present but spotty, so the app must work offline.
-- Web app: Web Bluetooth (needs HTTPS or localhost), service worker for offline. Chrome/Edge on desktop and Android. iPhone/iPad matter but are NOT a priority now (no Web Bluetooth in iOS Safari; revisit later).
-- Keep core logic in plain JavaScript modules independent of the UI, so a native wrapper could reuse them.
+Today the tool is a single HTML page used by people in our lab (Water Resources Center) who know the hardware. It replaces the manual AT-command process for configuring a Dragino SDI-12 node with SDI-12 sensors for field deployment. The new version should:
 
-## Scope (decided)
-MVP flows:
-1. Commission: scan a sensor, identify it, assign an address, record its serial.
-2. Configure: choose sensors, generate config, push to node, read every setting back.
-3. Verify: force an uplink, read the node's stored payload, compare with the expected layout.
-Also: the app emits the Things Stack payload formatter (user pastes it; no API push for now). Things Stack/ThingsBoard onboarding is done separately by the user and may be combined later.
-- One profile (node settings + sensor list) is the single source of truth and generates: AT commands, expected payload layout, Things Stack formatter, test vectors.
-- Ideally the app interrogates each connected sensor (identify, measure, count values, read ttt, test concurrent support) to decide how to configure it.
-- Saved configs: save and restore a node's config.
-- Reads: default to concurrent (aC! then aD0!). If a sensor does not support C!, fall back to aM! for that sensor, but ALL data must still go out in ONE uplink payload.
-- "Done" = every setting reads back correctly, a forced uplink produces a stored record of the expected length, and decoded values look sensible. The network-side check (SF7, FPort 2, expected length in Things Stack Live data) stays manual.
-- Deployment record per node: DevEUI, sensor serials and addresses, config version, date. Exported JSON/CSV. No keys or PINs.
-- Command timeouts must be user-customizable.
-- AT PIN: the node answers "Incorrect password" when the PIN is needed; the app must resend the PIN and retry. Never persist the PIN in shared files.
+1. be usable by **non-technical people** (field techs, students, staff in other labs) who don't know AT commands or SDI-12;
+2. be usable by **other labs**, who may have different sensors, different payload formatters and possibly different LoRaWAN setups;
+3. keep **every feature** of the current tool (see "Feature parity checklist"). Advanced features can be tucked away, but they must still exist.
 
-## Deferred (keep a note, do not build yet)
-- Characterize each METER sensor type (C! support, ttt, value count, warm-up, current). Only Solyx 14 is verified. Hydros 21 byte-count question open. Solyx 14: start reply says 4 values but D0 returns 3; a fourth may live in D1 (untested). The padding slot stays for now.
-- Sensors-per-12 V-rail and battery-life model (12 V rail 100 mA; 15 command slots; concurrent pattern uses 2 slots per sensor, so max 7 sensors).
-- Range policy: SF7 (DR3) needs a good link; the fallback would be AT+DATAUP=1 plus a decoder that reassembles pieces.
-- Firmware version gating and OTA.
-- iOS/iPad support. Combining onboarding with this app.
+Field conditions: internet in the field is present but spotty, so the tool must keep working offline once loaded. Chrome/Edge on desktop and Android.
 
-## Bench findings
-- ADR/DR/commands survive a reset.
-- A command that dumps the full config works (confirm exact command and output format with me).
-- AT+CMDEAR clears DATACONV as well as COMMAND/DATACUT.
+**"Done" for one node** = every setting reads back correctly, a forced uplink (button press) produces a stored record (`AT+PLDTA`) of the expected length, and decoded values look sensible. The network-side check (SF7, FPort 2, expected length in The Things Stack Live data) stays manual.
+
+## What the hardware is and does
+
+- **Node:** Dragino SDI-12-LB (battery LoRaWAN node; SDI-12-LS is the solar version). US915 in our lab, firmware v1.3.2. Configured over Bluetooth LE with AT commands after you press its button for 1–3 s.
+- **Sensors:** SDI-12 sensors on one shared wire. Wiring: sensor power to +12v_OUT, ground to the GND next to it, data to SDI-12_DATA. Every new sensor ships at SDI-12 address 0, so sensors must be wired and re-addressed **one at a time**.
+- Our bench sensors: three METER Solyx 14 (serials SX14000000530, SX14000000367, SX14000000536).
+- **Network path:** node → The Things Stack (Sandbox) → ThingsBoard. The Things Stack runs a JavaScript payload formatter per application or per device (ours: per device). Registering devices in The Things Stack/ThingsBoard is a separate tool and out of scope here.
+
+Full node reference: `reference/sdi12-lb-node-reference.md`. Real console transcripts: `fixtures/observed-node-behavior.md`. Payload test vectors: `fixtures/payload-vectors.json`.
+
+## What exists now (start here)
+
+`code/` is the current tool. Three front ends share one core:
+
+| File | What it is |
+|---|---|
+| `code/src/core.js` | **All logic, no DOM.** Catalog of sensor models, model learning, config generator, per-node formatter generation, exports (CSV, printable sheet), AT client, fake node simulator, sensor detection, re-addressing, node read/diff/push. Exported as CommonJS for tests. |
+| `code/src/ble.js` | Web Bluetooth transport (Dragino BLE UART: service FFE0, characteristic FFE1; chunked writes; line splitting). |
+| `code/src/formatter-master.js` | **Our lab's own Things Stack payload formatter**, unchanged. Per-node formatters are this file plus minimal edits. |
+| `code/src/page-v3.html` + `ui-v3.js` | **v3: the most complete version. Use this as the feature reference.** One dense three-panel page (Sensors / Config / Console). |
+| `code/src/page-lite.html` + `ui-lite.js` | Lite version (v3 minus the 2026-11-23 additions). |
+| `code/src/page.html` + `ui.js` | Original stepwise proof of concept (more explanation, fewer features). |
+| `code/build.js` | Inlines core + UI + formatter into single self-contained HTML files (`sdi12-node-setup-*.html`). |
+| `code/tests-core.js` | 48 Node tests for core.js (`node tests-core.js`). |
+| `code/ui-test*.js` | Headless-Chrome tests with Playwright against the fake node (`NODE_PATH=<playwright install> node ui-test-v3.js`). |
+
+**Run:** `node build.js`, then open `sdi12-node-setup-v3.html` in Chrome or Edge. Choose "Fake" to use the built-in simulated node (PIN 123456 if "PIN" is ticked; "sensor at 0" adds a new unaddressed sensor). Everything except real Bluetooth can be exercised without hardware.
+
+**Tested on the real node:** Bluetooth connect, PIN, firmware read, config read, scan, push + read-back, re-addressing. **Not yet tested on the real node:** PIN-first unlock, reset to 0, Learn, exports, quick mode, forced uplink check, M! (sequential) sensors in a pushed config.
+
+## Feature parity checklist (all must survive)
+
+**Connection**
+- Web Bluetooth (Chrome/Edge desktop + Android). Optional device-name prefix filter (remembered). The BLE name is the node's DevEUI.
+- Built-in fake node (demo/training mode, no hardware).
+- **Nothing is sent before the PIN.** Connect sends nothing if the PIN box is empty; Unlock sends the PIN line first (raw, no `AT` prefix), then `AT+VER=?`. "Incorrect Password" stops. The node also answers "Correct Password" if already unlocked. If the node asks again later, the PIN is resent automatically and the command retried. The PIN is never saved and is shown as `(PIN)` in the log.
+- Firmware below v1.3.0: warn only, never block.
+- Adjustable timeouts, line ending, PIN line format, BLE chunk size/delay.
+- A dropped Bluetooth link fails the command in flight and all later ones with "Not connected" (never treated as "no sensor").
+
+**Sensors**
+- **Address new sensor:** wire one new sensor → finds it at 0 → moves it to the next free address (or a chosen one), skipping addresses already in use on the bus → adds it to the table. About 24 s per sensor.
+- **Scan bus:** identify each address, test C! (concurrent) then M! (sequential); results are shown first and only added with "Add to table". Replacing an existing table entry with a different serial asks first.
+- **Re-address any found sensor** (known model or not) to 1–9, or reset to 0 (factory).
+- **Learn:** an unknown sensor model is learned from one real reading: one field per number, divisor from printed decimals, byte size suggested, user names the fields. "Take another reading" flags changing decimals. Learned models are saved in the browser and inside every config file that uses them.
+- **Model editor:** edit learned/hand-made models, copy a built-in one to edit, create a model by hand without a sensor, add/remove fields and padding.
+- **Add sensor by hand** to the config table (no discovery needed).
+- **Force save** of models or config files that fail checks, after a warning listing the problems.
+- **Quick mode:** scans identify only (no C!/M! test); address changes trust the sensor's reply instead of re-identifying; no read-back after push. The new address is still checked to be free unless a scan already found it empty.
+
+**Config and push**
+- Interval and 12 V warm-up. Generated AT commands, payload byte budget (max 242 at DR3), 15 command slots.
+- Read + diff against the node (finds leftover slots), Push + verify (read back all 51 settings), Verify only.
+- Config ID: an 8-hex-character fingerprint (hash) of the generated AT commands. Same commands = same ID. Used to match a node to its paperwork. It is one-way; configs are saved as files.
+- Save file / Load file (JSON: sensors, interval, warm-up, models used, node name, site, config ID).
+
+**Exports (named after the node name the user types; DevEUI is a separate field)**
+- CSV: one row per sensor, including formatter type numbers.
+- Printable sheet (HTML → Print / Save as PDF): node info, sensors with an "Installed" tick column, payload byte layout, AT commands, formatter changes, and the **full node formatter as an appendix** on its own page.
+- Node formatter `.js` ready to paste into the device's own Uplink formatter in The Things Stack.
+- No keys or PINs in any export.
+
+**Payload formatter rules**
+- The lab keeps its **own master formatter** (`formatter-master.js`). Each node gets a copy with minimal edits: the `SENSOR_CONFIG` line; a new type (6, 7, …) written in the master's own style only for models the master does not already decode (exact field match reuses the master's type number); and the **battery fix** (`& 0x7FFF` so the interrupt bit is not counted as voltage). Every master line is kept in order (tested).
+- Output field names: `PREFIX_address_field` when the node has more than one sensor, otherwise just `field`. These become ThingsBoard keys, so names must not drift.
+
+**Console**
+- Shows everything: every received line untrimmed (blank lines too, unsolicited LoRa debug lines), every command sent, every app message, connection events. No size limit. Only the PIN is masked.
+- Command history; common-command buttons (version, who's on the bus, identify/read for a chosen address, last stored records, settings queries, clear slots and reset with confirmation); user-saved custom buttons.
+
+**Browser storage keys:** `sdi12.models` (learned models), `sdi12.namePrefix`, `sdi12.quick`, `sdi12.customCmds`.
 
 ## Verified working node config (3x METER Solyx 14, addresses 1-3)
+
+The generator's acceptance target for this sensor set.
 ```
 AT+12VT=5000        AT+ALLDATAMOD=1     AT+TDC=1200000
 AT+COMMAND1=1C!,0,2,0   AT+COMMAND2=2C!,0,2,0   AT+COMMAND3=3C!,2,2,0
@@ -53,28 +106,70 @@ AT+DATACONV4=1,2+2,2+3,2+4,2   (and 5, 6)       # 4th number is padding: sensor 
 AT+DATAUP=0         AT+ADR=0   then   AT+DR=3
 ```
 Payload (FPort 2, 27 bytes): BAT(2, top bit = interrupt flag, mask 0x7FFF) + VER(1) + 3 x [permittivity/100, temp/10 (signed), bulk EC, padding], each uint16 big-endian.
-Formatter: `reference/ttn-formatter-solyx3.js` (Things Stack custom JavaScript formatter; the user's existing formatter plus sensor type 6 = Solyx 14, 3 values + padding; `SENSOR_CONFIG=[6,6,6,0,0,0]`). Test: `node reference/test-v2.js`.
 
-## Rules the generator must encode (learned the hard way)
-- Set AT+ADR=0 BEFORE AT+DR=3 (the node says DR takes effect only after ADR=0). At DR0 a payload over 11 bytes arrives in The Things Stack as an empty uplink (no f_port, no frm_payload, SF10) while the node's own stored record looks fine.
-- Byte budget = 3 + sum of DATACONV widths; must be <= 242 at DR3.
-- AT+ALLDATAMOD=1 is required for DATACONV to capture replies (the supervisor's doc said 0, which gave all-zero payloads). With ALLDATAMOD=1, the aC! start slots need sendD0=2 (var3) so their replies are not captured.
-- Stale slots: leftover DATACONVx/DATACUTx from an older config add zero bytes (24 in our case). Always dump the current config, clear with AT+CMDEAR, write every slot you use, read everything back. Never write onto unknown state.
-- DATACONV drops decimal points and pads missing numbers with 0, so decoder scales depend on the decimals the sensor prints. An all-zero sensor group means "no reading".
-- AT+CFGDEV powers the sensor per command: a separate aC! then aD0! returns an empty reply. For manual tests use AT+CFGDEV=1C!,3,1 (start, wait, D0 in one command).
-- AT+PLDTA=n counts storage slots (a 27-byte record uses 3 slots), so use n >= 10.
-- Concurrent pattern for N sensors: slots 1..N = aC! with timeout 0 except the last = max ttt (+ margin); slots N+1..2N = aD0!; DATACONV on the D0 slots only. 15 slots total.
-- Node timing: setting queries answer in ~0.2 s; anything that talks to a sensor takes 6-9 s. BLE shuts down after 60 s of inactivity (button press re-enables it).
-- Console format: commands echo; sensor commands print `RETURN DATA:` then the reply then `OK`. See `fixtures/observed-node-behavior.md`.
+## Hard-won rules (the generator must keep these)
 
-## Architecture sketch (propose changes, do not assume)
-Transport (Web Bluetooth GATT service FFE0 / characteristic FFE1 write+notify, chunked writes, line reassembly) -> AT client (queue, per-command timeouts, PIN resend, reply parsing) -> node model (read, diff, write, verify) -> sensor catalog + generator (config, formatter, test vectors) -> wizard UI.
-Build a simulated node from the observed replies in `fixtures/` so everything can be developed and tested without hardware.
-Existing assets (not in this folder, ask me): `dragino-ble-console.html` (single-file Web Bluetooth console with profile runner) and an Android BLE terminal (Kotlin/Compose) from an earlier phase.
+- Send `AT+ADR=0` **before** `AT+DR=3`. At the lowest data rate a payload over 11 bytes arrives in The Things Stack as an empty uplink (no f_port, no frm_payload, SF10) while the node's own log looks fine.
+- Byte budget = 3 + sum of `DATACONV` widths; must be ≤ 242 at DR3.
+- `AT+ALLDATAMOD=1` is required for `DATACONV` (a supervisor's doc said 0, which gave all-zero payloads). With it, C! start slots need `sendD0=2`.
+- Clear all slots first (`AT+CMDEAR=1,15`), write every slot used, read everything back. Leftover `DATACONV`/`DATACUT` slots from old configs silently add zero bytes (24 bytes in one bench case). Never write onto unknown state.
+- `DATACUT` takes priority over `DATACONV` for a slot, so `DATACUT` must be empty (`0,0,0`) on `DATACONV` slots.
+- `DATACONV` drops decimal points and pads missing numbers with 0. Decoder divisors must match the sensor's printed decimals. An all-zero sensor group means "no reading".
+- One `DATACONV` holds at most 5 numbers (sensors with more are not supported yet).
+- Concurrent layout: all `aC!` starts first (wait 0 except the last, which carries the longest ttt plus a margin), then one read slot per sensor in address order (`aD0!` for concurrent, `aM!` for sequential), so payload order = address order. 15 slots total.
+- `AT+CFGDEV` powers the sensor per command, so a separate `aC!` then `aD0!` returns no data: test with `AT+CFGDEV=1C!,3,1` (start, wait and read in one command). A sensor command takes about 12 V warm-up + wait + 1 s.
+- `AT+PLDTA=n` counts storage slots, not records (a 27-byte record uses 3): use n ≥ 10.
+- Slot names are 1–9 then A–F, uppercase only.
+- An absent sensor address answers "OK" after ~6 s with no data (not a timeout). Each identify takes ~6 s, each C! test ~10 s. Setting queries answer in ~0.2 s.
+- `AT+CFGDEV=?!,0` is unreliable with several sensors on the wire (returns one address).
+- Firmware v1.3.0+ is needed for `DATACONV` and `sendD0=2`.
+- Console format: sensor commands echo, print `RETURN DATA:`, the reply, then `OK`. A blank line comes before most OKs. Unsolicited LoRa lines (`UpLinkCounter`, `TX on freq`, `txDone`, …) can arrive at any time and are not replies.
 
-## Suggested first steps (confirm with me before starting)
-1. Read this file and the fixtures; tell me what is unclear.
-2. Propose repo layout and tooling (decision for me).
-3. Propose the profile and sensor-catalog schema (decision for me).
-4. Build the generator (profile -> AT commands, byte budget, formatter, vectors) with tests against `fixtures/payload-vectors.json`.
-5. Build the node simulator and AT client; then the wizard UI.
+## Known issues and unknowns
+
+- **Bluetooth drops** after a few minutes. Dragino documents a 60 s no-activity shutdown, but observed drops don't fit cleanly (one session survived 6 idle minutes; another dropped right after a sensor command). A keep-alive and drop diagnostics were proposed, not built.
+- Untested on hardware: negative-number encoding in `DATACONV` (formatter assumes two's complement), M! sensors in a pushed config, `ATZ` reset, quick-mode address change on the real node, a real non-Solyx sensor through Learn.
+- Whether Solyx 14 prints a fixed number of decimals at high permittivity (wet soil / water). If not, the divisor changes with conditions.
+- The manual says stored records are cut at 55 bytes (sections 2.9.5–2.9.6). If true on v1.3.2, the forced-uplink check can only confirm payloads up to 55 bytes (6 Solyx sensors).
+- The manual says SDI-12 debug commands uplink their reply on FPort 100; unknown whether `AT+CFGDEV` does.
+- Settings outside the 51 read back today can change the payload: `AT+EXT` (adds up to 8 bytes after PAYVER), `AT+INTMOD` (interrupt uplinks), `AT+PAYVER`.
+- Which JavaScript version The Things Stack's formatter engine supports.
+- How long before the node asks for the PIN again, and what resets that timer.
+- Web Bluetooth does not work on iPhone/iPad (Safari). Some Chrome setups may refuse Web Bluetooth from a `file://` page; serving over HTTPS or localhost avoids that. Chrome will not run a service worker over a self-signed certificate.
+- Our master formatter's INDIVIDUAL mode (`DATAUP=1`) treats byte 4 as the address, but Dragino sends the segment index there. Not used today.
+
+## Deferred (keep a note, do not build yet)
+
+- Characterize each sensor type (C! support, ttt, value count, warm-up, current). Only Solyx 14 is verified. Hydros 21 byte-count question open. Solyx 14: start reply says 4 values but D0 returns 3; a fourth may live in D1 (untested). The padding slot stays for now.
+- Sensors per 12 V rail and battery-life model (12 V rail 100 mA; 15 command slots; concurrent pattern uses 2 slots per sensor, so max 7 sensors).
+- Range policy: SF7 (DR3) needs a good link; the fallback would be `AT+DATAUP=1` plus a decoder that reassembles pieces.
+- Firmware OTA.
+
+## Open decisions (ask me before building on these)
+
+1. **Who exactly are the new users** and how much should the interface explain? (e.g. a guided step-by-step wizard with plain language, plus an "Advanced" area with today's dense tools and console?)
+2. **How it's delivered:** single HTML file (today), a hosted HTTPS site (e.g. GitHub Pages) that also works offline, or an installable app? Hosting affects Web Bluetooth reliability and updates. (Earlier leaning: run locally on a laptop for field use, revisit hosting later.)
+3. **iPhone/iPad support:** needed for other labs? (Would require a native wrapper or a different transport.)
+4. **Other labs' setups:** other LoRaWAN regions (EU868 etc.), other network servers (ChirpStack, TTN Cloud), their own master formatter. Should the master formatter and sensor catalog be loadable per lab (e.g. a "lab pack" file)?
+5. **Sharing sensor models between labs:** export/import of learned models, or a shared catalog?
+6. **Accessibility target:** keyboard use, screen readers, colour contrast, larger touch targets for phones in the field. Which level?
+7. **Language(s)** and whether to rename technical terms (e.g. "C!/M!" → "read all sensors at once / one at a time") in the simple view.
+8. **Branding:** neutral name and look, or Water Resources Center branding?
+9. **Code structure:** keep the single-file build, or move to a small project (modules, a bundler, a test runner)? Keep `core.js` free of DOM either way so it can be reused. (An earlier session approved Vite + Vitest + Biome + JSDoc type checking for a from-scratch project; revisit now that working code exists.)
+10. **Bluetooth keep-alive / drop diagnostics:** build them? (Earlier answer: a keep-alive query when idle is acceptable.)
+
+## Suggested first steps
+
+1. Run `node build.js` and the tests; open v3 with the fake node and go through every feature in the checklist.
+2. Propose (don't build yet) an information architecture for the accessible version: the guided flow (connect → add sensors one at a time → review config → push → export record), what stays in Advanced, and how errors are explained in plain language.
+3. Ask me the open decisions that the proposal depends on.
+4. Turn the feature parity checklist into automated tests against the fake node before restructuring, so nothing is lost.
+
+## Files in this repo
+
+- `CLAUDE.md`: this file.
+- `code/`: current source, build script, tests and built HTML files.
+- `reference/sdi12-lb-node-reference.md`: node and AT command reference (from the Dragino manual).
+- `reference/sdi12-node-setup-v3.md`: what v3 added and why.
+- `fixtures/observed-node-behavior.md`: real console transcripts from the bench.
+- `fixtures/payload-vectors.json`: payload test vectors.
