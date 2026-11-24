@@ -155,6 +155,18 @@
   $("tabGuided").addEventListener("click", function () { tab(false); });
   $("tabAdvanced").addEventListener("click", function () { tab(true); });
   $("gStartAdvanced").addEventListener("click", function () { tab(true); });
+  // Advanced jump links only scroll this page; the models link also opens its fold-out section.
+  document.querySelectorAll(".adv-jump a").forEach(function (a) {
+    a.addEventListener("click", function (e) {
+      var t = document.querySelector(a.getAttribute("href"));
+      if (!t) { return; }
+      e.preventDefault();
+      if (a.hasAttribute("data-open") && t.tagName === "DETAILS") { t.open = true; }
+      t.scrollIntoView({ block: "start" });
+      var f = t.matches("button, input, select, summary") ? t : t.querySelector("summary, button, input, select");
+      if (f) { f.focus({ preventScroll: true }); }
+    });
+  });
 
   // ---- Start ----
   $("gStartSetup").addEventListener("click", function () { st.mode = "setup"; st.practice = false; show("connect"); });

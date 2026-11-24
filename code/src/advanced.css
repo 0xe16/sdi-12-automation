@@ -1,0 +1,98 @@
+/* Advanced tab, restyled in the guided look (2026-11-24). Styles only: the v3 markup, IDs and behaviour are unchanged,
+   so the parity suite runs unmodified. Still one page with every tool on it; the jump links only scroll.
+   Loaded after v3's own (scoped) styles, so these rules win at equal specificity. */
+
+/* v3's colour variables now follow the guided page's (including dark mode). */
+#advanced {
+  --bg: var(--g-bg); --card: var(--g-card); --text: var(--g-text); --muted: var(--g-muted); --line: var(--g-line);
+  --accent: var(--g-accent); --accent-text: var(--g-accent-text);
+  --ok: var(--g-ok); --ok-bg: var(--g-ok-bg); --warn: var(--g-warn); --warn-bg: var(--g-warn-bg); --bad: var(--g-bad); --bad-bg: var(--g-bad-bg);
+  --code-bg: var(--g-bg);
+  font: 15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+}
+#advanced .mono, #advanced pre, #advanced textarea, #advanced td.mono { font-size: 13px; }
+
+/* Jump links: scroll within this one page (sticky while scrolling). */
+#advanced .adv-jump { position: sticky; top: 0; z-index: 6; display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 16px;
+  background: var(--g-bg); border-bottom: 1px solid var(--g-line); }
+#advanced .adv-jump a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 999px;
+  border: 1px solid var(--g-line); background: var(--g-card); color: var(--g-text); text-decoration: none; font-size: 14px; }
+#advanced .adv-jump a:hover { border-color: var(--g-accent); }
+#advanced :target, #advanced section, #advanced #top { scroll-margin-top: 72px; }
+
+/* Connection bar: its own card, no longer stuck to the top (the jump links are). */
+#advanced #top { position: static; margin: 12px 16px 0; padding: 10px 16px; border: 1px solid var(--g-line); border-radius: 12px; gap: 8px 14px; }
+#advanced #top h1 { display: none; }   /* the page header already names the tool */
+#advanced #top > label, #advanced #top label { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
+#advanced #top details { margin-left: 0 !important; }
+#advanced #top details > summary { display: list-item; padding: 10px 0; min-height: 44px; font-weight: 600; color: var(--g-text); }
+#advanced #fwMsg { padding: 0 16px !important; }
+
+/* Panels */
+#advanced #grid { grid-template-columns: minmax(0,1.25fr) minmax(0,1.1fr) minmax(0,.9fr); gap: 12px; padding: 12px 16px 24px; }
+@media (max-width: 1100px) { #advanced #grid { grid-template-columns: 1fr; } }
+#advanced section { border-radius: 12px; padding: 14px 16px; overflow-x: visible; }
+#advanced h2 { font-size: 17px; text-transform: none; letter-spacing: 0; color: var(--g-text); margin: 0 0 4px; }
+#advanced h3 { font-size: 15px; color: var(--g-text); margin: 14px 0 6px; }
+#advanced section > .muted:first-of-type { margin-bottom: 6px; }
+#advanced .row { gap: 8px 10px; margin: 8px 0; }
+#advanced label { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
+
+/* Controls: 44 px targets */
+#advanced button, #advanced select, #advanced input[type=text], #advanced input[type=number], #advanced input[type=password] {
+  min-height: 44px; font-size: 15px; border-radius: 10px; }
+#advanced input[type=checkbox], #advanced input[type=radio] { width: 20px; height: 20px; accent-color: var(--g-accent); }
+#advanced button { padding: 0 14px; border: 2px solid var(--g-accent); background: var(--g-card); color: var(--g-accent); font-weight: 650; }
+#advanced button:hover:not(:disabled) { border-color: var(--g-accent); background: var(--g-bg); }
+#advanced button.primary { background: var(--g-accent); color: var(--g-accent-text); border-color: var(--g-accent); }
+#advanced button.danger, #advanced .danger { border-color: var(--g-bad) !important; color: var(--g-bad); background: var(--g-card); }
+#advanced button:disabled { opacity: .5; }
+#advanced select, #advanced input[type=text], #advanced input[type=number], #advanced input[type=password] { padding: 0 10px; border: 1px solid var(--g-line); }
+#advanced details > summary { display: list-item; padding: 10px 0; min-height: 44px; font-weight: 600; color: var(--g-text); }   /* list-item keeps the spaces between its words */
+#advanced progress { accent-color: var(--g-accent); height: 12px; }
+#advanced .msg { border-radius: 10px; padding: 8px 12px; }
+#advanced pre { border-radius: 8px; padding: 8px 10px; }
+#advanced #log { height: 60vh; }
+
+/* Tables */
+#advanced th, #advanced td { padding: 8px 6px; }
+#advanced th { font-size: 12px; }
+#advanced #scanBox, #advanced #modelsBox, #advanced #diffWrap { overflow-x: auto; }
+#advanced #scanRows select { max-width: none; }
+
+/* Sensor table, option B: each sensor on two lines so the larger controls fit the panel.
+   Line 1: number, model, serial, read mode.  Line 2: ttt and values, re-address, remove. */
+#advanced table:has(> #sensorRows) > thead { display: none; }
+#advanced #sensorRows tr { display: grid; grid-template-columns: 2.4em minmax(0,.9fr) minmax(0,.8fr) minmax(0,1.1fr) auto;
+  grid-template-areas: "addr model model serial read" "addr ttt act act rm"; gap: 6px 8px; align-items: center;
+  padding: 10px 0; border-bottom: 1px solid var(--g-line); }
+#advanced #sensorRows td { border: 0; padding: 0; min-width: 0; }
+#advanced #sensorRows td:nth-child(1) { grid-area: addr; align-self: start; font-weight: 700; font-size: 16px; padding-top: 10px; }
+#advanced #sensorRows td:nth-child(2) { grid-area: model; }
+#advanced #sensorRows td:nth-child(3) { grid-area: serial; }
+#advanced #sensorRows td:nth-child(4) { grid-area: read; }
+/* ttt and values share one cell on line 2: ttt on the left, values on the right. */
+#advanced #sensorRows td:nth-child(5) { grid-area: ttt; justify-self: start; text-align: left; color: var(--g-muted); }
+#advanced #sensorRows td:nth-child(6) { grid-area: ttt; justify-self: end; text-align: left; color: var(--g-muted); }
+#advanced #sensorRows td:nth-child(7) { grid-area: act; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }   /* wraps instead of sliding under the remove button on narrow panels */
+#advanced #sensorRows td:nth-child(8) { grid-area: rm; }
+#advanced #sensorRows td:nth-child(5)::before { content: "ttt "; }
+#advanced #sensorRows td:nth-child(6)::before { content: "values "; }
+#advanced #sensorRows td:nth-child(7)::before { content: "Re-address"; color: var(--g-muted); font-size: 13px; white-space: nowrap; }
+#advanced #sensorRows td:first-child select { width: 100%; padding: 0 4px; }
+#advanced #sensorRows select, #advanced #sensorRows input[type=text] { width: 100%; max-width: none; }
+#advanced #sensorRows .rowAct select { flex: 1 1 auto; width: auto; min-width: 3.5em; }   /* shrinks so Set never slides under the remove button */
+#advanced #sensorRows .rowAct button { flex: none; }
+
+/* Console buttons: same targets, tighter text */
+#advanced .cmdBtns { gap: 6px; }
+#advanced .cmdBtns button { padding: 0 10px; font-size: 14px; }
+
+/* Phone: one column; the connection bar and rows wrap. */
+@media (max-width: 600px) {
+  #advanced #top { margin: 8px 8px 0; }
+  #advanced #grid { padding: 8px; }
+  #advanced #sensorRows tr { grid-template-columns: 2em minmax(0,1fr) minmax(0,1fr) auto;
+    grid-template-areas: "addr model model read" "addr serial serial serial" "addr ttt ttt rm" "addr act act act"; }
+  #advanced #learnBox table, #advanced #scanBox table { min-width: 520px; }
+}

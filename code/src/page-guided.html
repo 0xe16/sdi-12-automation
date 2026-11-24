@@ -72,6 +72,8 @@
   .g-console pre { margin:0; padding:0 16px 12px; max-height:40vh; overflow:auto; font:12px/1.45 ui-monospace,Consolas,monospace; white-space:pre-wrap; word-break:break-all; }
   /* Advanced tab = the v3 page, its styles scoped to #advanced by the build. */
   /*V3STYLE*/
+  /* Restyle of the Advanced tab (guided look, one page with every tool). */
+  /*ADVSTYLE*/
 </style>
 </head>
 <body>
@@ -245,6 +247,9 @@
 </main>
 
 <div id="advanced" role="tabpanel" aria-labelledby="tabAdvanced" hidden>
+<nav class="adv-jump" aria-label="Jump to a part of this page">
+  <a href="#top">Connection</a><a href="#secBus">Sensors</a><a href="#modelsBox" data-open>Sensor models</a><a href="#secCfg">Config &amp; send</a><a href="#exportCsv">Exports</a><a href="#secConsole">Console</a>
+</nav>
 /*V3BODY*/
 </div>
 

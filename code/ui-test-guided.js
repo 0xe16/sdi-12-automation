@@ -311,6 +311,70 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     assert.deepStrictEqual(problems, []);
   });
 
+  // ---- Advanced tab, restyled (2026-11-24): same tools, guided look, still one page ----
+  async function advancedWithContent(width) {
+    await fresh({ width: width });
+    await page.click("#tabAdvanced");
+    await page.check("#connFake"); await page.check("#fakePin"); await page.fill("#pin", "123456");
+    await page.click("#connect");
+    await until(function () { return /FW v1\.3\.2/.test(document.getElementById("status").textContent); });
+    await page.fill("#probeList", "1-5"); await page.click("#btnScan");
+    await textMatches("#scanMsg", "answered", 60000);
+    await page.click("#useScan");
+    await page.fill("#probeList", "5"); await page.click("#btnScan");
+    await textMatches("#scanMsg", "answered", 60000);
+  }
+  function layoutProblems() {
+    return page.evaluate(function () {
+      var out = [], vis = function (e) { return e.offsetParent !== null && !e.closest("[hidden]"); };
+      var ctrls = Array.prototype.filter.call(document.querySelectorAll("#advanced button, #advanced select, #advanced input[type=text], #advanced input[type=number], #advanced input[type=password]"), vis);
+      ctrls.forEach(function (e) { var r = e.getBoundingClientRect(); if (r.height < 44) { out.push("under 44 px: " + (e.id || e.textContent.trim().slice(0, 20) || e.tagName)); } });
+      // No two controls in a sensor row may overlap, and none may stick out of the Sensors panel.
+      document.querySelectorAll("#sensorRows tr").forEach(function (tr, i) {
+        var cs = Array.prototype.filter.call(tr.querySelectorAll("button, select, input"), vis).map(function (e) { return { e: e, r: e.getBoundingClientRect() }; });
+        for (var a = 0; a < cs.length; a++) { for (var b = a + 1; b < cs.length; b++) {
+          var p = cs[a].r, q = cs[b].r;
+          if (p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1) { out.push("row " + (i + 1) + ": " + cs[a].e.tagName + " overlaps " + cs[b].e.tagName + " " + cs[b].e.textContent.trim()); }
+        } }
+        var sec = document.getElementById("secBus").getBoundingClientRect();
+        cs.forEach(function (c) { if (c.r.right > sec.right + 1) { out.push("row " + (i + 1) + ": " + c.e.tagName + " sticks out of the panel"); } });
+      });
+      if (document.documentElement.scrollWidth > window.innerWidth) { out.push("page scrolls sideways: " + document.documentElement.scrollWidth); }
+      return out;
+    });
+  }
+
+  await check("Advanced restyle (laptop): 44 px controls, sensor rows on two lines with nothing overlapping, no sideways scroll", async function () {
+    await advancedWithContent(1440);
+    assert.deepStrictEqual(await layoutProblems(), []);
+    assert.ok(await page.evaluate(function () { return getComputedStyle(document.getElementById("sensorRows").parentNode.querySelector("thead")).display === "none"; }), "the old table header is replaced by labels in each row");
+    assert.ok(/master \+ \d+ changes/.test(await page.textContent("#secCfg details:not(#modelsBox) summary")), "fold-out headings keep their spaces");
+  });
+
+  await check("Advanced restyle (narrowest three-panel width, 1101 px): nothing overlaps or sticks out", async function () {
+    await advancedWithContent(1101);
+    assert.deepStrictEqual(await layoutProblems(), []);
+  });
+
+  await check("Advanced restyle (phone): one column, same checks", async function () {
+    await advancedWithContent(390);
+    assert.deepStrictEqual(await layoutProblems(), []);
+    var cols = await page.evaluate(function () { return getComputedStyle(document.getElementById("grid")).gridTemplateColumns.split(" ").length; });
+    assert.strictEqual(cols, 1);
+  });
+
+  await check("Advanced restyle: jump links scroll within the one page; Sensor models opens its fold-out", async function () {
+    await fresh();
+    await page.click("#tabAdvanced");
+    await page.click(".adv-jump a[href='#secConsole']");
+    var y = await page.evaluate(function () { return document.getElementById("secConsole").getBoundingClientRect().top; });
+    assert.ok(y >= 0 && y < 200, "console scrolled into view (top " + Math.round(y) + ")");
+    assert.ok(!(await page.evaluate(function () { return document.getElementById("modelsBox").open; })));
+    await page.click(".adv-jump a[href='#modelsBox']");
+    assert.ok(await page.evaluate(function () { return document.getElementById("modelsBox").open; }), "models opened");
+    assert.ok(await page.isVisible("#secBus") && await page.isVisible("#secCfg") && await page.isVisible("#secConsole"), "all sections stay on the page");
+  });
+
   if (ctx) { await ctx.close(); }
   await browser.close();
   console.log("\n" + passed + " passed" + (failed ? ", " + failed + " FAILED" : ""));
