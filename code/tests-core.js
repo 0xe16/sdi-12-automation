@@ -685,3 +685,46 @@ test("suggestion never makes a sequential sensor concurrent, and is absent when 
   assert.strictEqual(core.generateConfig({ tdcMinutes: 20, warmupMs: 5000, sensors: ok }).suggestion, undefined);
   assert.strictEqual(core.suggestModes(ok), null);
 });
+
+// ---- Stored records (AT+PLDTA) and the practice button press ----
+
+test("parseStoredRecords reads the bench output: bare slot line, full record, wrapped tail", function () {
+  var text = ["Stop Tx events when read sensor data", "0001",
+    "0002-0004 2026/11/17 21:31:45 27 0e 2e 01 00 7b 00 bd 00 10 00 00 00 6c 00 be 00 00 00 00 00 6f 00 be 00 00 00 00",
+    "0005-0008 2026/11/17 21:40:00 51 0e 2e 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+    "00 7b 00 bd 00 10 00 00 00 6c 00 be 00 00 00 00 00 6f 00 be 00 00",
+    "Start Tx events", "OK"].join("\n");
+  var r = core.parseStoredRecords(text);
+  assert.strictEqual(r.length, 2);
+  assert.deepStrictEqual([r[0].first, r[0].last, r[0].len, r[0].bytes.length, r[0].time], [2, 4, 27, 27, "2026/11/17 21:31:45"]);
+  assert.strictEqual(r[0].bytes[3] * 256 + r[0].bytes[4], 0x7b);
+  assert.deepStrictEqual([r[1].len, r[1].bytes.length], [51, 51]);
+});
+
+test("practice button press: the fake node packs its own slots; after a push the record decodes to the sensor values", async function () {
+  var node = new core.FakeNode({ latency: 1 });
+  var client = new core.AtClient(node, { timeoutMs: 2000 });
+  var stale = node.uplinkPayload();
+  assert.strictEqual(stale.length, 3, "before cleanup ALLDATAMOD=0: nothing captured");
+  var c = core.generateConfig(three);
+  await core.pushCommands(client, c.commands);
+  node.pressButton();
+  var r = await client.command("AT+PLDTA=10,0");
+  var recs = core.parseStoredRecords(r.reply);
+  var last = recs[recs.length - 1];
+  assert.strictEqual(last.len, 27);
+  assert.strictEqual(last.bytes.length, 27);
+  var out = runFormatter(c.formatter, last.bytes);
+  assert.strictEqual(out.data.SOLYX14_1_dielectric_permittivity, 1.19);
+  assert.strictEqual(out.data.SOLYX14_2_temperature_C, 20.8);
+  assert.strictEqual(out.data.SOLYX14_3_temperature_C, 20.5, "M!-only sensor 3 is still read through its D0 slot in the fake");
+});
+
+test("practice button press: a negative reading is stored as two's complement", function () {
+  var node = new core.FakeNode({ latency: 1 });
+  node.state.ALLDATAMOD = "1";
+  node.state.COMMAND = { "1": "1D0!,0,0,0" }; node.state.DATACONV = { "1": "1,2+2,2" }; node.state.DATACUT = {};
+  node.sensors[1].data = "+1.19-3.5";
+  var b = node.uplinkPayload();
+  assert.deepStrictEqual(b.slice(3), [0x00, 0x77, 0xFF, 0xDD]);
+});

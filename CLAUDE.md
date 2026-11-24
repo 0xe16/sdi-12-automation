@@ -35,24 +35,26 @@ Full node reference: `reference/sdi12-lb-node-reference.md`. Real console transc
 
 ## What exists now (start here)
 
-`code/` is the current tool. Three front ends share one core:
+`code/` is the current tool. Four front ends share one core; the **guided page** (with v3 as its Advanced tab) is the main one:
 
 | File | What it is |
 |---|---|
 | `code/src/core.js` | **All logic, no DOM.** Catalog of sensor models, model learning, config generator, per-node formatter generation, exports (CSV, printable sheet), AT client, fake node simulator, sensor detection, re-addressing, node read/diff/push. Exported as CommonJS for tests. |
 | `code/src/ble.js` | Web Bluetooth transport (Dragino BLE UART: service FFE0, characteristic FFE1; chunked writes; line splitting). |
 | `code/src/formatter-master.js` | **Our lab's own Things Stack payload formatter**, unchanged. Per-node formatters are this file plus minimal edits. |
+| `code/src/page-guided.html` + `ui-guided.js` | **Guided page (built 2026-11-23): the default view.** Plain-language steps; the v3 page is embedded as its **Advanced** tab (v3 styles scoped to `#advanced` by the build). Both share one connection, sensor list, settings and console through `window.__sdi12` (a bridge at the end of `ui-v3.js`). Built as `sdi12-node-setup.html` and as the Pages `index.html`. |
 | `code/src/page-v3.html` + `ui-v3.js` | **v3: the most complete version. Use this as the feature reference.** One dense three-panel page (Sensors / Config / Console). |
 | `code/src/page-lite.html` + `ui-lite.js` | Lite version (v3 minus the 2026-11-23 additions). |
 | `code/src/page.html` + `ui.js` | Original stepwise proof of concept (more explanation, fewer features). |
-| `code/build.js` | Inlines core + UI + formatter into single self-contained HTML files (`sdi12-node-setup-*.html`), and builds the GitHub Pages site in `code/dist/`: v3 as `index.html` plus `sw.js` (offline service worker). Built files are not committed. |
+| `code/build.js` | Inlines core + UI + formatter into single self-contained HTML files (`sdi12-node-setup.html` = guided with Advanced, plus `sdi12-node-setup-v3/-lite/-poc.html`), and builds the GitHub Pages site in `code/dist/`: the guided page as `index.html` plus `sw.js` (offline service worker). Built files are not committed. |
 | `.github/workflows/pages.yml` | Core tests, build, publish `code/dist/` to GitHub Pages. Manual-only for now (Actions tab > Run workflow) until Pages is switched on; then add back the push-to-`main` trigger. One-time setup: repo Settings > Pages > Source: GitHub Actions (needs GitHub Pro for a private repo). Until then use `node code/serve.js`. |
 | `code/serve.js` | Builds, then serves `code/dist/` on localhost (no GitHub, no installs): the same page and offline service worker that Pages would publish. Tries ports 8080, 5173, 3000, 8000, 9000, 4321 in that order (Windows often reserves 8080 and refuses it with EACCES); `node serve.js <port>` forces one. The offline copy belongs to one address, so the fixed order keeps it on the same port each time. |
-| `code/tests-core.js` | 58 Node tests for core.js (`node tests-core.js`). |
+| `code/tests-core.js` | 61 Node tests for core.js (`node tests-core.js`). |
+| `code/ui-test-guided.js` | 15 headless-Chrome tests of the guided page: the whole practice flow, Bluetooth via the pretend device (PIN-first, wrong PIN, link drop + Reconnect), check-only mode, shared state with Advanced, the auto-applied read-mode suggestion, a leftover slot caught by the test reading, phone width, labels and 44 px targets. |
 | `code/ui-test*.js` | Headless-Chrome tests with Playwright against the fake node (`NODE_PATH=<playwright install> node ui-test-v3.js`). |
-| `code/ui-test-parity.js` | **Feature parity suite** (43 checks): one check per item in the checklist below, run against v3 (the Advanced tab), each from a fresh page. Bluetooth items use a pretend Web Bluetooth device that wraps the fake node, so the real `ble.js` code runs (name filter, 20-byte packets, chunk size and delay, link drops). **Must stay green through any restructuring.** Formatter rules are covered by `tests-core.js`. |
+| `code/ui-test-parity.js` | **Feature parity suite** (43 checks): one check per item in the checklist below, run against v3 (the Advanced tab), each from a fresh page. Bluetooth items use a pretend Web Bluetooth device that wraps the fake node, so the real `ble.js` code runs (name filter, 20-byte packets, chunk size and delay, link drops). **Must stay green through any restructuring.** `PARITY_TARGET=guided` runs all 43 against the Advanced tab inside the guided page. Formatter rules are covered by `tests-core.js`. |
 
-**Run:** `node build.js`, then open `sdi12-node-setup-v3.html` in Chrome or Edge (or `node serve.js` to run the Pages version, offline mode included, on localhost without GitHub; it prints the address). Choose "Fake" to use the built-in simulated node (PIN 123456 if "PIN" is ticked; "sensor at 0" adds a new unaddressed sensor). Everything except real Bluetooth can be exercised without hardware.
+**Run:** `node build.js`, then open `sdi12-node-setup.html` (guided, with Advanced) or `sdi12-node-setup-v3.html` in Chrome or Edge (or `node serve.js` to run the Pages version, offline mode included, on localhost without GitHub; it prints the address). On the guided page choose **Practise without hardware**; in v3/Advanced choose "Fake" to use the built-in simulated node (PIN 123456 if "PIN" is ticked; "sensor at 0" adds a new unaddressed sensor). Everything except real Bluetooth can be exercised without hardware.
 
 **Tested on the real node:** Bluetooth connect, PIN, firmware read, config read, scan, push + read-back, re-addressing. **Not yet tested on the real node:** PIN-first unlock, reset to 0, Learn, exports, quick mode, forced uplink check, M! (sequential) sensors in a pushed config.
 
@@ -142,6 +144,8 @@ Payload (FPort 2, 27 bytes): BAT(2, top bit = interrupt flag, mask 0x7FFF) + VER
 - Settings outside the 51 read back today can change the payload: `AT+EXT` (adds up to 8 bytes after PAYVER), `AT+INTMOD` (interrupt uplinks), `AT+PAYVER`.
 - Which JavaScript version The Things Stack's formatter engine supports.
 - How long before the node asks for the PIN again, and what resets that timer.
+- How long after a button press the new record appears in `AT+PLDTA` (the guided Test step polls for up to 60 s), and whether the press keeps or drops an existing Bluetooth connection.
+- Whether the keep-alive (`AT+VER=?` every 40 s idle) actually prevents the Bluetooth drops.
 - Web Bluetooth does not work on iPhone/iPad (Safari). Some Chrome setups may refuse Web Bluetooth from a `file://` page; serving over HTTPS or localhost avoids that. Chrome will not run a service worker over a self-signed certificate.
 - Our master formatter's INDIVIDUAL mode (`DATAUP=1`) treats byte 4 as the address, but Dragino sends the segment index there. Not used today.
 
@@ -153,11 +157,15 @@ Payload (FPort 2, 27 bytes): BAT(2, top bit = interrupt flag, mask 0x7FFF) + VER
 - Range policy: SF7 (DR3) needs a good link; the fallback would be `AT+DATAUP=1` plus a decoder that reassembles pieces.
 - Firmware OTA.
 
-## Guided flow (agreed design, 2026-11-23; not built yet)
+## Guided flow (agreed design, 2026-11-23; built the same day)
 
 A fourth page sharing `core.js`; the Pages site opens on it. Steps, each with one main button, Back, and a time estimate:
 Start (set up / check an existing node / practice with the fake node / open a config file / Advanced) → 1 Connect (press the node button 1–3 s, pick the node by its ID, PIN from the label, firmware check) → 2 Check node (reads settings and scans the bus; default **Keep these sensors**, or Start fresh) → 3 Add sensors one at a time (wiring card, Find sensor, Learn for unknown models, up to 9) → 4 Review (interval, warm-up, plain summary, data-size bar; the read-mode suggestion is applied automatically with Undo; technical details hidden) → 5 Send (summary of changes, push + verify, Send again on failure) → 6 Test reading (press the button, read the stored record, check length and value ranges, manual Things Stack checklist; required, with Skip-with-warning) → 7 Paperwork (sheet, CSV, config file, node formatter, Set up another node).
-- A Console drawer (closed by default) shows everything, as today.
+- A Console drawer (closed by default) shows everything, as today. It is hidden on the Advanced tab, which has its own console panel (the bar would cover its controls).
+- **How it is built:** the guided steps call `core.js` directly and share v3's connection and sensor list via `window.__sdi12` (`connect`, `client`, `profile`, `setProfile`, `refresh`, `applyConfig`, `saveModels`, `setBusy`, `onLog`, `onDisconnect`). Paperwork buttons click v3's own export buttons, so the files are identical. Returning from Advanced redraws the current step without re-running it (no rescan).
+- **Practice mode** uses the fake node; its `pressButton()` builds the stored record from the node's own slots (`uplinkPayload()`: DATACONV packing, two's complement for negatives), so a leftover slot shows up as a too-long test reading, as on the bench. The fake node also answers `AT+PLDTA=n,0`; `parseStoredRecords()` reads that output (bare slot lines, wrapped tails).
+- **Test reading** reads the last stored record before the press, then polls `AT+PLDTA=10,0` every 4 s for up to 60 s for a new one, compares its length with the expected bytes, decodes it with the node formatter, and flags all-zero sensors. There are no value ranges in the catalog, so the user judges whether values look sensible.
+- **Keep-alive:** `AT+VER=?` after 40 s with no traffic, Bluetooth only (not in practice), never while busy.
 - Errors: what happened, likely reason, what to do; raw lines behind Details.
 - Layout: a single column that works on phone and laptop (separate phone/laptop versions may come later).
 - Do not mention LED colours in instructions: the blue light only blinks while the node is joining a LoRaWAN network. On a 1–3 s press the light is only on while the button is held, so the Connect step just says "press the button for 1–3 s, then pick your node".

@@ -1,6 +1,6 @@
 node_modules/
 # Built single-file pages: regenerate with `node code/build.js`.
-code/sdi12-node-setup-*.html
+code/sdi12-node-setup*.html
 *.log
 .env*
 # Screenshots written by the ui-test scripts.

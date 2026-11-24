@@ -5,7 +5,9 @@
 // Run: node build.js && NODE_PATH=<playwright install> node ui-test-parity.js
 var path = require("path"), assert = require("assert"), fs = require("fs"), playwright = require("playwright");
 
-var PAGE = "file://" + path.join(__dirname, "sdi12-node-setup-v3.html");
+// PARITY_TARGET=guided runs every check against the Advanced tab inside the guided page instead of the v3 page.
+var GUIDED = process.env.PARITY_TARGET === "guided";
+var PAGE = "file://" + path.join(__dirname, GUIDED ? "sdi12-node-setup.html" : "sdi12-node-setup-v3.html");
 var FAKE_PIN = "123456";
 var FAKE_DEVEUI = "A840410000000000";   // fake: never put a real DevEUI here
 
@@ -72,6 +74,7 @@ var BLE_MOCK = function (deveui) {
     page.on("dialog", function (d) { dialogs.push(d.message()); if (dismissNext) { dismissNext = false; d.dismiss(); } else { d.accept(); } });
     await page.goto(PAGE);
     if (!o.keepStorage) { await page.evaluate(function () { localStorage.clear(); }); await page.reload(); }
+    if (GUIDED) { await page.click("#tabAdvanced"); }
   }
   async function check(name, fn) {
     try {
@@ -120,7 +123,7 @@ var BLE_MOCK = function (deveui) {
     await fresh({ ble: true });
     assert.ok(await page.isChecked("#connBle"), "Bluetooth is the default when available");
     await page.fill("#namePrefix", "A84041");
-    await page.reload();
+    await page.reload(); if (GUIDED) { await page.click("#tabAdvanced"); }
     assert.strictEqual(await page.inputValue("#namePrefix"), "A84041", "prefix remembered after reload");
     await connectBle();
     var req = await page.evaluate(function () { return window.__ble.req; });
@@ -437,7 +440,7 @@ var BLE_MOCK = function (deveui) {
     await textMatches("#scanMsg", "not re-identified", 60000);
     await page.click("#btnPush");
     await textMatches("#cfgMsg", "Quick mode: not read back");
-    await page.reload();
+    await page.reload(); if (GUIDED) { await page.click("#tabAdvanced"); }
     assert.ok(await page.isChecked("#quickMode"), "remembered");
   });
 
@@ -651,7 +654,7 @@ var BLE_MOCK = function (deveui) {
     await page.fill("#consoleInput", "AT+PAYVER=?");
     await page.click("#cmdSaveCustom");
     assert.deepStrictEqual(await page.evaluate(function () { return JSON.parse(localStorage.getItem("sdi12.customCmds")); }), ["AT+PAYVER=?"]);
-    await page.reload();
+    await page.reload(); if (GUIDED) { await page.click("#tabAdvanced"); }
     assert.ok(/AT\+PAYVER=\?/.test(await txt("#cmdCustom")), "kept after reload");
     await connectFake();   // command buttons are disabled while disconnected
     await page.click("#cmdCustom button", { button: "right" });
@@ -677,5 +680,5 @@ var BLE_MOCK = function (deveui) {
 
   if (ctx) { await ctx.close(); }
   await browser.close();
-  console.log("\n" + passed + " passed" + (failed ? ", " + failed + " FAILED" : ""));
+  console.log("\n" + (GUIDED ? "[Advanced tab of the guided page] " : "") + passed + " passed" + (failed ? ", " + failed + " FAILED" : ""));
 })().catch(function (e) { console.error(e); process.exit(1); });

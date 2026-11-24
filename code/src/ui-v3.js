@@ -35,6 +35,7 @@
     var log = $("log");
     log.textContent += t + " " + dir + " " + text + "\n";
     log.scrollTop = log.scrollHeight;
+    if (window.__sdi12 && window.__sdi12.onLog) { window.__sdi12.onLog(t, dir, text); }
   }
   function msg(boxId, kind, text) {
     if (text) { logLine("i", text); }
@@ -459,14 +460,15 @@
   });
 
   // ---- Connection ----
+  // Returns { ok, error, pin: true|false|null (accepted / rejected / not sent), fw: readFirmware result } for the guided page.
   async function connect() {
     msg("fwMsg", "", ""); msg("scanMsg", "", ""); msg("cfgMsg", "", "");
-    var ble = $("connBle").checked;
+    var ble = $("connBle").checked, result = { ok: false, error: null, pin: null, fw: null };
     busy = true; updateButtons();
     try {
       if (ble) {
         transport = new BleTransport(opts);
-        transport.onDisconnect = function () { if (client) { client.markClosed(); } client = null; transport = null; setStatus("Disconnected."); updateButtons(); };
+        transport.onDisconnect = function () { if (client) { client.markClosed(); } client = null; transport = null; setStatus("Disconnected."); updateButtons(); if (window.__sdi12.onDisconnect) { window.__sdi12.onDisconnect(); } };
       } else { transport = new FakeNode({ requirePin: $("fakePin").checked, newSensorAt0: $("fakeNew").checked }); }
       client = new AtClient(transport, Object.assign(opts(), { log: logLine }));
       busKnown = {}; scanRes = []; renderScanBox();
@@ -477,18 +479,21 @@
       if (!$("pin").value) {
         setStatus(base + " Nothing sent yet.");
         msg("scanMsg", "warn", "Connected. Nothing has been sent: enter the PIN and press Unlock (or Enter in the PIN box).");
-      } else { await unlockAndRead(); }
+      } else { var u = await unlockAndRead(); result.pin = u.pin; result.fw = u.fw; }
+      result.ok = !!client;
     } catch (e) {
       client = null; transport = null; setStatus("Not connected.");
       msg("fwMsg", "bad", "Connect failed: " + e.message);
+      result.error = e.message;
     } finally { busy = false; updateButtons(); }
+    return result;
   }
   // PIN first, then firmware, then the optional scan. Caller holds the busy flag.
   async function unlockAndRead() {
     applyOpts();
     var base = connStatus();
     var u = await client.unlock();
-    if (u.ok === false) { setStatus(base + " PIN rejected."); msg("scanMsg", "bad", "The node rejected the PIN. Fix it and press Unlock."); return; }
+    if (u.ok === false) { setStatus(base + " PIN rejected."); msg("scanMsg", "bad", "The node rejected the PIN. Fix it and press Unlock."); return { pin: false, fw: null }; }
     if (u.ok === null) { logLine("i", u.note + " Continuing."); }
     msg("scanMsg", "", "");
     var fw = await readFirmware(client);
@@ -496,6 +501,7 @@
     setStatus(connStatus() + (fw.version ? "" : " FW unknown."));
     if (fw.ok === false) { msg("fwMsg", "warn", "Firmware v" + fw.version + " < v1.3.0: DATACONV / sendD0=2 unsupported. Pushing will likely fail."); }
     if ($("autoScan").checked) { await runScan(); }
+    return { pin: u.ok, fw: fw };
   }
   function unlockClicked() {
     if (busy || !client) { return; }
@@ -867,5 +873,16 @@
 
   // ---- Start ----
   renderModels(); renderSensors(); refresh(); updateButtons();
-  window.__sdi12 = { get profile() { return profile; }, get transport() { return transport; }, get gen() { return gen; } };
+  // Bridge for the guided page (same page, Advanced tab): one connection, one sensor list, one console.
+  window.__sdi12 = {
+    get profile() { return profile; }, get transport() { return transport; }, get gen() { return gen; },
+    get client() { return client; }, get busy() { return busy; }, get fwVersion() { return fwVersion; },
+    onLog: null, onDisconnect: null,
+    log: logLine, opts: opts, connect: connect, disconnect: disconnect,
+    setBusy: function (b) { busy = !!b; updateButtons(); },
+    setProfile: function (p) { profile = p; $("tdcMin").value = p.tdcMinutes; $("warmup").value = p.warmupMs; renderSensors(); refresh(); return gen; },
+    refresh: function () { renderSensors(); refresh(); return gen; },
+    applyConfig: function (c, label) { applyConfig(c, label); return gen; },
+    saveModels: function (keys) { libSave(keys); renderModels(); }
+  };
 })();

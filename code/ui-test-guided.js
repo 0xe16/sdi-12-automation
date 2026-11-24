@@ -1,0 +1,299 @@
+// Guided page tests: the whole flow on the practice node, the Bluetooth path through a pretend device, plain-language
+// errors, and that the guided page and the Advanced tab share one connection and one sensor list.
+// Run: node build.js && NODE_PATH=<playwright install> node ui-test-guided.js
+var path = require("path"), assert = require("assert"), fs = require("fs"), playwright = require("playwright");
+
+var PAGE = "file://" + path.join(__dirname, "sdi12-node-setup.html");
+var FAKE_DEVEUI = "A840410000000000";   // fake: never put a real DevEUI here
+// Same pretend Web Bluetooth device as the parity suite.
+var src = fs.readFileSync(path.join(__dirname, "ui-test-parity.js"), "utf8");
+var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".length, src.indexOf("\n};\n", src.indexOf("var BLE_MOCK = ")) + 2);
+
+(async function () {
+  var browser = await playwright.chromium.launch({ executablePath: "/usr/bin/google-chrome", args: ["--no-sandbox"] });
+  var passed = 0, failed = 0, page, ctx, errors, dialogs;
+  async function fresh(o) {
+    o = o || {};
+    if (ctx) { await ctx.close(); }
+    ctx = await browser.newContext({ acceptDownloads: true, viewport: { width: o.width || 1280, height: 900 } });
+    if (o.ble) { await ctx.addInitScript("(" + BLE_MOCK_SRC + ")(" + JSON.stringify(FAKE_DEVEUI) + ");"); }
+    page = await ctx.newPage();
+    errors = []; dialogs = [];
+    page.on("pageerror", function (e) { errors.push(e.message); });
+    page.on("dialog", function (d) { dialogs.push(d.message()); d.accept(); });
+    await page.goto(PAGE);
+    await page.evaluate(function () { localStorage.clear(); }); await page.reload();
+  }
+  async function check(name, fn) {
+    try { await fn(); assert.deepStrictEqual(errors, [], "page errors"); passed++; console.log("PASS  " + name); }
+    catch (e) { failed++; console.log("FAIL  " + name + "\n      " + (e && e.message ? e.message.split("\n").slice(0, 6).join("\n      ") : e)); process.exitCode = 1; }
+  }
+  function txt(sel) { return page.textContent(sel); }
+  async function until(fn, arg, ms) { await page.waitForFunction(fn, arg, { timeout: ms || 60000 }); }
+  async function textMatches(sel, re, ms) {
+    await until(function (a) { var e = document.querySelector(a[0]); return e && new RegExp(a[1]).test(e.textContent); }, [sel, re], ms);
+  }
+  async function onStep(step, ms) { await until(function (s) { var e = document.querySelector("#guided [data-step=" + s + "]"); return e && !e.hidden; }, step, ms); }
+  async function notBusy() { await until(function () { var b = document.querySelector("#guided [data-step]:not([hidden]) .g-foot button[data-back]"); return !b || !b.disabled; }); }
+  async function download(click) {
+    var p = page.waitForEvent("download"); await page.click(click); var d = await p;
+    return { name: d.suggestedFilename(), text: fs.readFileSync(await d.path(), "utf8") };
+  }
+  async function practiceToSensors(keep) {
+    await page.click("#gStartPractice");
+    await onStep("connect");
+    assert.strictEqual(await page.inputValue("#gPin"), "123456");
+    await page.click("#gConnect");
+    await onStep("check");
+    await until(function () { return document.getElementById("gCheckBtns").children.length > 0; }, null, 90000);
+    await page.click(keep === false ? "#gCheckBtns button:has-text('Start fresh')" : "#gCheckBtns button:has-text('Keep these sensors')");
+    await onStep("sensors");
+  }
+
+  await check("start screen: four plain choices and a way to Advanced; nothing connected", async function () {
+    await fresh();
+    for (var id of ["#gStartSetup", "#gStartCheck", "#gStartOpen", "#gStartPractice"]) { assert.ok(await page.isVisible(id), id); }
+    assert.ok(await page.isHidden("#advanced"));
+    assert.strictEqual((await txt("#gConn")).trim(), "Not connected");
+  });
+
+  await check("practice: whole flow from connect to paperwork, with the stored test reading decoded", async function () {
+    await fresh();
+    await practiceToSensors(true);
+    var list = await txt("#gSensorList");
+    assert.ok(/Sensor 1: METER Solyx 14/.test(list) && /Sensor 3/.test(list), list);
+    assert.ok(/Sensor 5 \(METER TER12\) is a type this app doesn't know yet/.test(await txt("#gUnknownList")));
+    // Add the new sensor waiting at 0: it gets the next free number (4).
+    await page.click("#gFind");
+    await textMatches("#gFindMsg", "It is now sensor 4", 90000);
+    assert.ok(/\(4 of up to 9\)/.test(await txt("#gCount")));
+    // Name the unknown sensor's values.
+    await page.click("#gUnknownList button");
+    assert.ok(await page.isVisible("#gLearn"));
+    var names = ["VWC_raw", "temperature_C", "EC"];
+    for (var i = 0; i < 3; i++) { await page.fill("#gLearnRows tr:nth-child(" + (i + 1) + ") input", names[i]); }
+    await page.click("#gLearnSave");
+    await textMatches("#gFindMsg", "added sensor 5");
+    assert.ok(/\(5 of up to 9\)/.test(await txt("#gCount")));
+    await page.click("#gSensorsDone");
+    await onStep("review");
+    assert.ok(/read together/.test(await txt("#gReviewList")));
+    assert.ok(/bytes per reading/.test(await txt("#gBarText")));
+    await page.fill("#gNodeName", "Practice-01");
+    await page.click("#gReviewNext");
+    await onStep("send");
+    await textMatches("#gSendSummary", "will change", 60000);
+    assert.ok(/old setting/.test(await txt("#gSendSummary")), "leftover slots mentioned");
+    await page.click("#gSendGo");
+    await textMatches("#gSendResult", "All 51 settings saved and checked", 90000);
+    await page.click("#gSendBtns button");
+    await onStep("test");
+    await page.click("#gTestPressed");
+    await textMatches("#gTestResult", "The test reading looks right", 30000);
+    var t = await txt("#gTestResult");
+    assert.ok(/SOLYX14_1_dielectric_permittivity1\.19/.test(t), t.slice(0, 300));
+    assert.ok(/TER12_5_temperature_C21\.3/.test(t), "learned sensor decoded");
+    await page.click("#gTestNext");
+    await onStep("paperwork");
+    var f = await download("#gPaperFormatter");
+    assert.ok(/^Practice-01-.*-formatter\.js$/.test(f.name), f.name);
+    var c = await download("#gPaperConfig");
+    assert.strictEqual(JSON.parse(c.text).sensors.length, 5);
+    assert.ok(c.text.indexOf("123456") < 0, "no PIN in the setup file");
+  });
+
+  await check("practice: a leftover slot makes the test reading too long, and the app says why", async function () {
+    await fresh();
+    await practiceToSensors(true);
+    await page.click("#gSensorsDone");
+    await page.fill("#gNodeName", "Practice-02");
+    await page.click("#gReviewNext");
+    await textMatches("#gSendSummary", "will change", 60000);
+    await page.click("#gSendGo");
+    await textMatches("#gSendResult", "All 51 settings saved", 90000);
+    await page.click("#gSendBtns button");
+    await onStep("test");
+    // Something writes an extra slot after the setup was sent (as leftover slots did on the bench).
+    await page.evaluate(function () { var s = window.__sdi12.transport.state; s.COMMAND["9"] = "1D0!,0,0,0"; s.DATACONV["9"] = "1,2+2,2+3,2+4,2"; });
+    await page.click("#gTestPressed");
+    await textMatches("#gTestResult", "bytes but should be", 30000);
+    assert.ok(/The reading is 35 bytes but should be 27/.test(await txt("#gTestResult")), await txt("#gTestResult"));
+    assert.ok(/old settings are still on the node/.test(await txt("#gTestResult")));
+  });
+
+  await check("console bar is hidden on the Advanced tab (it has its own console)", async function () {
+    await fresh();
+    assert.ok(await page.isVisible("#gConsole"));
+    await page.click("#tabAdvanced");
+    assert.ok(await page.isHidden("#gConsole"));
+    await page.click("#tabGuided");
+    assert.ok(await page.isVisible("#gConsole"));
+  });
+
+  await check("practice: Keep these sensors, then send and verify", async function () {
+    await fresh();
+    await page.click("#gStartPractice");
+    await page.click("#gConnect");
+    await onStep("check");
+    await until(function () { return document.getElementById("gCheckBtns").children.length > 0; }, null, 90000);
+    await page.click("#gCheckBtns button:has-text('Keep these sensors')");
+    await page.click("#gSensorsDone");
+    await page.fill("#gNodeName", "Check-01");
+    await page.click("#gReviewNext");
+    await textMatches("#gSendSummary", "will change", 60000);
+    await page.click("#gSendGo");
+    await textMatches("#gSendResult", "All 51 settings saved", 90000);
+  });
+
+  await check("check an existing node: verify only, nothing is written unless asked", async function () {
+    await fresh({ ble: true });
+    await page.click("#gStartCheck");
+    await page.fill("#gPin", "123456");
+    await page.click("#gConnect");
+    await onStep("check");
+    await until(function () { return document.getElementById("gCheckBtns").children.length > 0; }, null, 90000);
+    await page.click("#gCheckBtns button:has-text('Continue')");
+    await onStep("send");
+    await textMatches("#gSendSummary", "don't match this setup", 60000);
+    var sent = await page.evaluate(function () { return window.__ble.sent; });
+    assert.ok(!/AT\+(COMMAND|DATACONV|CMDEAR|ALLDATAMOD|TDC|DR|ADR)\w*=(?!\?)/.test(sent.replace(/AT\+CFGDEV=[^\r\n]*/g, "")), "no settings written during a check");
+    assert.ok(/Send this setup to the node/.test(await txt("#gSendBtns")));
+  });
+
+  await check("Bluetooth: nothing is sent before the PIN; Connect stays disabled with no PIN", async function () {
+    await fresh({ ble: true });
+    await page.click("#gStartSetup");
+    await onStep("connect");
+    assert.ok(await page.isDisabled("#gConnect"));
+    await page.fill("#gPin", "123456");
+    await page.evaluate(function () { window.__bleOpts = { node: { requirePin: true } }; });
+    await page.click("#gConnect");
+    await onStep("check");
+    var sent = await page.evaluate(function () { return window.__ble.sent; });
+    assert.ok(sent.indexOf("123456\r\nAT+VER=?\r\n") === 0, JSON.stringify(sent.slice(0, 30)));
+    assert.ok(/Connected/.test(await txt("#gConn")));
+    assert.strictEqual(await page.inputValue("#nodeId"), FAKE_DEVEUI);
+  });
+
+  await check("Bluetooth: wrong PIN gives a plain message and stops", async function () {
+    await fresh({ ble: true });
+    await page.click("#gStartSetup");
+    await page.evaluate(function () { window.__bleOpts = { node: { requirePin: true } }; });
+    await page.fill("#gPin", "999999");
+    await page.click("#gConnect");
+    await textMatches("#gAlert", "didn't accept the PIN");
+    assert.ok(/Check the 6 characters on the node's label/.test(await txt("#gAlert")));
+    assert.strictEqual(await page.evaluate(function () { return window.__ble.sent; }), "999999\r\n");
+    assert.ok(!(await page.isHidden("[data-step=connect]")), "stays on Connect");
+  });
+
+  await check("Bluetooth: a dropped link shows the plain Reconnect message; Reconnect resumes on the same step", async function () {
+    await fresh({ ble: true });
+    await page.click("#gStartSetup");
+    await page.fill("#gPin", "123456");
+    await page.click("#gConnect");
+    await onStep("check");
+    await until(function () { return document.getElementById("gCheckBtns").children.length > 0; }, null, 90000);
+    await page.click("#gCheckBtns button:has-text('Keep these sensors')");
+    await onStep("sensors");
+    await page.evaluate(function () { window.__ble.drop(); });
+    await textMatches("#gAlert", "stopped responding over Bluetooth");
+    assert.ok(/Your progress is kept/.test(await txt("#gAlert")));
+    assert.strictEqual((await txt("#gConn")).trim(), "Not connected");
+    var n = (await page.$$("#gSensorList li")).length;
+    await page.click("#gReconnect");
+    await textMatches("#gAlert", "Reconnected");
+    assert.ok(!(await page.isHidden("[data-step=sensors]")), "still on Add sensors");
+    assert.strictEqual((await page.$$("#gSensorList li")).length, n, "sensor list kept");
+  });
+
+  await check("Bluetooth not available: plain message and the practice option", async function () {
+    await fresh();
+    await page.evaluate(function () { Object.defineProperty(navigator, "bluetooth", { value: undefined, configurable: true }); });
+    await page.click("#gStartSetup");
+    assert.ok(await page.isVisible("#gNoBle"));
+  });
+
+  await check("one shared state: the Advanced tab shows the guided sensors and connection, and back again", async function () {
+    await fresh();
+    await practiceToSensors(true);
+    await page.click("#tabAdvanced");
+    assert.ok(await page.isVisible("#advanced") && await page.isHidden("#guided"));
+    assert.ok(/Connected \(fake node\)/.test(await txt("#status")), "Advanced sees the connection");
+    assert.strictEqual((await page.$$("#sensorRows tr")).length, 3, "Advanced sees the guided sensors");
+    await page.click("#addSensor");   // add one by hand in Advanced
+    await page.click("#tabGuided");
+    assert.ok(!(await page.isHidden("[data-step=sensors]")), "back on the same step, no rescan");
+    assert.strictEqual((await page.$$("#gSensorList li")).length, 4, "guided sees the sensor added in Advanced");
+  });
+
+  await check("read-mode suggestion is applied automatically in Review, with Undo", async function () {
+    await fresh();
+    await practiceToSensors(false);
+    await page.click("#tabAdvanced");
+    for (var i = 0; i < 9; i++) { await page.click("#addSensor"); }
+    await page.click("#tabGuided");
+    await page.click("#gSensorsDone");
+    await onStep("review");
+    assert.ok(/will be read one after another/.test(await txt("#gReviewSuggest")));
+    assert.ok(await page.isEnabled("#gReviewNext"));
+    await page.click("#gReviewSuggest button:has-text('Undo')");
+    assert.ok(/can't hold that many settings/.test(await txt("#gReviewErrors")));
+    assert.ok(await page.isDisabled("#gReviewNext"));
+    await page.click("#gReviewErrors button");
+    assert.ok(await page.isEnabled("#gReviewNext"));
+    assert.ok(/55 bytes/.test(await txt("#gReviewWarn")));
+  });
+
+  await check("the Advanced tab still passes basic v3 use (push + verify) inside the guided page", async function () {
+    await fresh();
+    await page.click("#tabAdvanced");
+    await page.check("#connFake"); await page.fill("#pin", "123456");
+    await page.click("#connect");
+    await until(function () { return /FW v1\.3\.2/.test(document.getElementById("status").textContent); });
+    await page.click("#addSensor");
+    await page.click("#btnPush");
+    await textMatches("#cfgMsg", "Read back: all 51 match", 60000);
+  });
+
+  await check("phone width: no sideways scrolling, and the value-naming table fits its card", async function () {
+    await fresh({ width: 390 });
+    await practiceToSensors(true);
+    var w = await page.evaluate(function () { return document.documentElement.scrollWidth; });
+    assert.ok(w <= 390, "page is " + w + " px wide");
+    // The value-naming table is the widest part: nothing may stick out of its card.
+    await page.click("#gUnknownList button");
+    var over = await page.evaluate(function () {
+      var card = document.getElementById("gLearn").getBoundingClientRect(), out = [];
+      document.querySelectorAll("#gLearn input, #gLearn button").forEach(function (e) { var r = e.getBoundingClientRect(); if (r.right > card.right + 0.5) { out.push((e.id || e.tagName) + " sticks out by " + Math.round(r.right - card.right) + " px"); } });
+      return out;
+    });
+    assert.deepStrictEqual(over, []);
+    assert.ok(await page.evaluate(function () { return document.documentElement.scrollWidth; }) <= 390);
+  });
+
+  await check("keyboard and labels: every guided input has a label; buttons are at least 44 px tall", async function () {
+    await fresh();
+    await practiceToSensors(true);
+    await page.click("#gSensorsDone");
+    await onStep("review");
+    var problems = await page.evaluate(function () {
+      var out = [];
+      document.querySelectorAll("#guided input, #guided select").forEach(function (i) {
+        if (i.type === "file" || i.closest("[hidden]")) { return; }
+        var ok = i.getAttribute("aria-label") || (i.id && document.querySelector("label[for=" + i.id + "]")) || i.closest("label");
+        if (!ok) { out.push("unlabelled " + (i.id || i.outerHTML.slice(0, 60))); }
+      });
+      document.querySelectorAll("#guided button, .g-tabs button").forEach(function (b) {
+        if (b.closest("[hidden]") || !b.offsetParent) { return; }
+        if (b.getBoundingClientRect().height < 44) { out.push("short button: " + b.textContent.trim().slice(0, 30)); }
+      });
+      return out;
+    });
+    assert.deepStrictEqual(problems, []);
+  });
+
+  if (ctx) { await ctx.close(); }
+  await browser.close();
+  console.log("\n" + passed + " passed" + (failed ? ", " + failed + " FAILED" : ""));
+})().catch(function (e) { console.error(e); process.exit(1); });

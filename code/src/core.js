@@ -803,6 +803,12 @@ FakeNode.prototype._handle = function (line) {
     } else { st[kind][sn] = val; this._emit(["OK"]); }
     return;
   }
+  if (name === "PLDTA") {
+    var pm = /^(\d+),0$/.exec(val || "");
+    if (!pm) { this._emit(["AT_PARAM_ERROR"]); return; }
+    this._emit(["Stop Tx events when read sensor data"].concat(this._storedLines(parseInt(pm[1], 10)), ["Start Tx events", "OK"]));
+    return;
+  }
   if (name === "CMDEAR") {
     var r = /^(\d+),(\d+)$/.exec(val || "");
     if (!r) { this._emit(["AT_PARAM_ERROR"]); return; }
@@ -854,6 +860,78 @@ FakeNode.prototype._cfgdev = function (echo, cmd, useD0) {
   var self = this;
   setTimeout(function () { self._emit(out); }, 5);
 };
+
+// Practice "button press": the node samples its sensors with the configured slots and stores the record, like a
+// real forced uplink. The payload is built from the node's own slots (not from the tool's config), so leftover
+// slots or a wrong DATACONV show up in practice the same way they would on the bench.
+FakeNode.prototype.uplinkPayload = function () {
+  var st = this.state, out = [0x0E, 0x2E, 0x01];   // battery 3630 mV, payload version 1
+  if (st.ALLDATAMOD !== "1") { return out; }       // DATACONV only captures with ALLDATAMOD=1 (bench finding)
+  for (var n = 1; n <= SLOT_COUNT; n++) {
+    var cmd = st.COMMAND[slotName(n)];
+    if (!cmd) { continue; }
+    var parts = cmd.split(","), sdi = parts[0], sendD0 = parts[2];
+    var conv = st.DATACONV[slotName(n)];
+    if (sendD0 === "2" || !conv) { continue; }      // C! starts are not captured; no DATACONV = nothing packed here
+    var s = this.sensors[sdi.charAt(0)];
+    var reads = /D0!$/.test(sdi) || (/M!$/.test(sdi) && sendD0 === "1");
+    var nums = (s && reads ? (s.data.match(/[+-][0-9]*\.?[0-9]+/g) || []) : []).map(function (t) { return parseInt(t.replace(".", ""), 10); });
+    conv.split("+").forEach(function (pair) {
+      var pv = pair.split(","), idx = parseInt(pv[0], 10), w = parseInt(pv[1], 10);
+      var v = nums[idx - 1] || 0;
+      if (v < 0) { v += Math.pow(2, 8 * w); }
+      for (var b = w - 1; b >= 0; b--) { out.push(Math.floor(v / Math.pow(2, 8 * b)) % 256); }
+    });
+  }
+  return out;
+};
+FakeNode.prototype.pressButton = function () {
+  var bytes = this.uplinkPayload();
+  this.records = this.records || [];
+  this.records.push({ time: new Date(), bytes: bytes.slice(0, STORED_RECORD_MAX) });
+  this.uplinks++;
+  this._emit(["***** UpLinkCounter= " + this.uplinks + " *****", "TX on freq 904.700 MHz at DR 3", "txDone", "RX on freq 923.300 MHz at DR 8", "rxTimeout"]);
+  return bytes;
+};
+// Storage groups per record, as in the manual: up to 10 bytes 1, 25 bytes 2, 40 bytes 3, 55 bytes 4.
+function storedGroups(len) { return len <= 10 ? 1 : len <= 25 ? 2 : len <= 40 ? 3 : 4; }
+FakeNode.prototype._storedLines = function (n) {
+  var lines = [], slot = 1, all = [];
+  (this.records || []).forEach(function (r) { var g = storedGroups(r.bytes.length); all.push({ first: slot, last: slot + g - 1, r: r }); slot += g; });
+  var from = Math.max(1, slot - n), pad4 = function (x) { return ("000" + x).slice(-4); }, p2 = function (x) { return ("0" + x).slice(-2); };
+  all.forEach(function (e) {
+    if (e.last < from) { return; }
+    if (e.first < from) { for (var k = from; k <= e.last; k++) { lines.push(pad4(k)); } return; }   // window starts mid-record
+    var d = e.r.time;
+    var ts = d.getUTCFullYear() + "/" + p2(d.getUTCMonth() + 1) + "/" + p2(d.getUTCDate()) + " " + p2(d.getUTCHours()) + ":" + p2(d.getUTCMinutes()) + ":" + p2(d.getUTCSeconds());
+    var hex = e.r.bytes.map(function (b) { return ("0" + b.toString(16)).slice(-2); });
+    lines.push(pad4(e.first) + "-" + pad4(e.last) + " " + ts + " " + e.r.bytes.length + " " + hex.slice(0, 30).join(" "));
+    if (hex.length > 30) { lines.push(hex.slice(30).join(" ")); }   // long records wrap onto a second line (bench)
+  });
+  return lines;
+};
+
+// Parse AT+PLDTA=n,0 output into records: [{ first, last, time: "YYYY/MM/DD hh:mm:ss" (UTC), len, bytes }].
+// Handles a window that starts mid-record (bare slot numbers), wrapped hex lines, and other lines around them.
+function parseStoredRecords(text) {
+  var recs = [], cur = null;
+  String(text || "").split(/\r?\n/).forEach(function (raw) {
+    var line = raw.trim();
+    var m = /^(\d{4})-(\d{4})\s+(\d{4}\/\d{2}\/\d{2}\s+\d{2}:\d{2}:\d{2})\s+(\d+)((?:\s+[0-9a-fA-F]{2})*)$/.exec(line);
+    if (m) {
+      cur = { first: parseInt(m[1], 10), last: parseInt(m[2], 10), time: m[3].replace(/\s+/, " "), len: parseInt(m[4], 10),
+              bytes: m[5].trim() ? m[5].trim().split(/\s+/).map(function (h) { return parseInt(h, 16); }) : [] };
+      recs.push(cur);
+      return;
+    }
+    if (cur && cur.bytes.length < cur.len && /^[0-9a-fA-F]{2}(\s+[0-9a-fA-F]{2})*$/.test(line)) {
+      cur.bytes = cur.bytes.concat(line.split(/\s+/).map(function (h) { return parseInt(h, 16); }));
+      return;
+    }
+    cur = null;
+  });
+  return recs;
+}
 
 // ---- Firmware ---------------------------------------------------------------------------
 
@@ -1137,7 +1215,7 @@ if (typeof module !== "undefined") {
     pushCommands: pushCommands, isEmptyReply: isEmptyReply, slotName: slotName, sleep: sleep, setFormatterTemplate: function (t) { FORMATTER_TEMPLATE = t; },
     readFirmware: readFirmware, parseVersion: parseVersion, versionAtLeast: versionAtLeast,
     parseId: parseId, probeAddress: probeAddress, detectSensors: detectSensors, parseAddressList: parseAddressList,
-    sensorsFromDetection: sensorsFromDetection, suggestModes: suggestModes, maxAddress: maxAddress, STORED_RECORD_MAX: STORED_RECORD_MAX, isRadioNoise: isRadioNoise, findCatalogModel: findCatalogModel, testRead: testRead, readdressSensor: readdressSensor, identifyAddress: identifyAddress, draftFromModel: draftFromModel, blankDraft: blankDraft,
+    sensorsFromDetection: sensorsFromDetection, parseStoredRecords: parseStoredRecords, suggestModes: suggestModes, maxAddress: maxAddress, STORED_RECORD_MAX: STORED_RECORD_MAX, isRadioNoise: isRadioNoise, findCatalogModel: findCatalogModel, testRead: testRead, readdressSensor: readdressSensor, identifyAddress: identifyAddress, draftFromModel: draftFromModel, blankDraft: blankDraft,
     parseValues: parseValues, proposeModel: proposeModel, addReading: addReading, checkModel: checkModel, registerModel: registerModel,
     exportModels: exportModels, payloadLayout: payloadLayout, deploymentCsv: deploymentCsv, deploymentSheet: deploymentSheet, configId: configId, importModels: importModels, encodeValues: encodeValues, generateFormatter: generateFormatter, buildFormatter: buildFormatter
   };
