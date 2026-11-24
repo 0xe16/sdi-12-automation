@@ -375,6 +375,39 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     assert.ok(await page.isVisible("#secBus") && await page.isVisible("#secCfg") && await page.isVisible("#secConsole"), "all sections stay on the page");
   });
 
+  // ---- Branding (ECU Water Resources Center) and AA contrast ----
+  function contrastProblems() {
+    return page.evaluate(function () {
+      function rgb(c) { var m = c.match(/[\d.]+/g).map(Number); return m; }
+      function lum(c) { var v = rgb(c).slice(0, 3).map(function (x) { x /= 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); }); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; }
+      function bgOf(e) { while (e) { var b = getComputedStyle(e).backgroundColor; if (rgb(b).length < 4 || rgb(b)[3] > 0) { return b; } e = e.parentElement; } return "rgb(255,255,255)"; }
+      var out = [];
+      ["#gStartSetup b", ".g-app", "#gConn", "#tabGuided", "#tabAdvanced", "#gStartAdvanced", ".g-lead", ".g-choice span", "#gConnect", "[data-back]"].forEach(function (sel) {
+        var e = document.querySelector("#guided " + sel) || document.querySelector(sel);
+        if (!e || !e.offsetParent) { return; }
+        var a = lum(getComputedStyle(e).color), b = lum(bgOf(e)), r = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+        if (r < 4.5) { out.push(sel + " contrast " + r.toFixed(2)); }
+      });
+      return out;
+    });
+  }
+
+  await check("branding: ECU Water Resources Center logo loads with alt text; header and focus colours meet AA (light and dark)", async function () {
+    await fresh();
+    var logo = await page.evaluate(function () { var i = document.querySelector(".g-logo"); return { alt: i.alt, w: i.naturalWidth, src: i.src.slice(0, 22) }; });
+    assert.strictEqual(logo.alt, "ECU Water Resources Center");
+    assert.ok(logo.w > 0 && logo.src === "data:image/png;base64,", "logo embedded and loaded");
+    await page.click("#gStartSetup");
+    assert.deepStrictEqual(await contrastProblems(), []);
+    assert.ok(!/252, 197, 18/.test(await page.evaluate(function () { return getComputedStyle(document.querySelector("#gConnect")).outlineColor; })), "focus outline is not gold");
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.click("[data-step=connect] [data-back]");
+    await page.click("#gStartSetup");
+    assert.deepStrictEqual(await contrastProblems(), [], "dark mode");
+    assert.strictEqual(await page.evaluate(function () { return getComputedStyle(document.querySelector(".g-header")).backgroundColor; }), "rgb(255, 255, 255)", "header stays white for the logo");
+    await page.emulateMedia({ colorScheme: "light" });
+  });
+
   if (ctx) { await ctx.close(); }
   await browser.close();
   console.log("\n" + passed + " passed" + (failed ? ", " + failed + " FAILED" : ""));

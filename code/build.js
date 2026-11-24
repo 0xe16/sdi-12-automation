@@ -39,6 +39,7 @@ var v3body = /<body>([\s\S]*?)<script/.exec(v3src)[1];
 var guided = read("page-guided.html");
 guided = guided.replace("/*V3STYLE*/", function () { return scopeV3Css(v3css); });
 guided = guided.replace("/*ADVSTYLE*/", function () { return read("advanced.css"); });
+guided = guided.replace("/*LOGO*/", function () { return "data:image/png;base64," + fs.readFileSync(__dirname + "/src/wrc-logo.png").toString("base64"); });   // embedded so the page stays one file
 guided = guided.replace("/*V3BODY*/", function () { return v3body; });
 guided = guided.replace("/*FORMATTER*/", function () { return read("formatter-master.js"); });
 guided = guided.replace("/*CORE*/", function () { return read("core.js"); });

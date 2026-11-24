@@ -5,30 +5,32 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SDI-12 Node Setup</title>
 <style>
-  /* Guided page. Placeholder Water Resources Center colours until the real ones are supplied. */
-  :root { --g-brand:#0f4c5c; --g-accent:#136a76; --g-accent-text:#fff; --g-bg:#f4f6f7; --g-card:#fff; --g-text:#1d2327; --g-muted:#4f5b66;
-          --g-line:#cfd6dc; --g-ok:#15683f; --g-ok-bg:#e6f4ec; --g-warn:#7a4f00; --g-warn-bg:#fdf1d6; --g-bad:#9d2219; --g-bad-bg:#fbe4e1; --g-focus:#f0a400; }
-  @media (prefers-color-scheme: dark) { :root { --g-brand:#0b3a46; --g-accent:#4fb3c2; --g-accent-text:#06262c; --g-bg:#121619; --g-card:#1b2126; --g-text:#e6eaed;
+  /* Guided page. ECU Water Resources Center colours, taken from the logo: purple #512178, gold #FCC512 (gold is an accent only, never text). */
+  :root { --g-brand:#512178; --g-gold:#fcc512; --g-accent:#512178; --g-accent-text:#fff; --g-bg:#f4f6f7; --g-card:#fff; --g-text:#1d2327; --g-muted:#4f5b66;
+          --g-line:#cfd6dc; --g-ok:#15683f; --g-ok-bg:#e6f4ec; --g-warn:#7a4f00; --g-warn-bg:#fdf1d6; --g-bad:#9d2219; --g-bad-bg:#fbe4e1; --g-focus:#512178; }
+  @media (prefers-color-scheme: dark) { :root { --g-brand:#512178; --g-accent:#c3a6ea; --g-accent-text:#1d0f2e; --g-focus:#c3a6ea; --g-bg:#121619; --g-card:#1b2126; --g-text:#e6eaed;
           --g-muted:#a7b1ba; --g-line:#33404a; --g-ok:#7fd8a6; --g-ok-bg:#173225; --g-warn:#f0c36a; --g-warn-bg:#3a2f14; --g-bad:#f39b93; --g-bad-bg:#3b1d1a; } }
   * { box-sizing: border-box; }
   html { scroll-padding-bottom:72px; }   /* keep focused controls clear of the console bar */
   html, body { margin:0; background:var(--g-bg); color:var(--g-text); font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
   [hidden] { display:none !important; }
   .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
-  .g-header { background:var(--g-brand); color:#fff; }
+  /* Header: white so the logo shows as designed (also in dark mode), gold line on top, purple tab bar below. */
+  .g-header { background:#fff; color:#1d2327; border-top:6px solid var(--g-gold); }
   .g-head-row { display:flex; align-items:center; gap:12px; padding:10px 16px; flex-wrap:wrap; }
-  .g-logo { width:40px; height:40px; border-radius:8px; border:2px dashed #ffffffa0; display:grid; place-items:center; font-size:10px; line-height:1.1; text-align:center; flex:none; }
-  .g-org { font-size:13px; opacity:.9; } .g-app { font-weight:700; font-size:18px; }
-  .g-pill { margin-left:auto; font-size:14px; background:#ffffff26; padding:6px 12px; border-radius:999px; }
-  .g-tabs { display:flex; gap:4px; padding:0 16px; }
+  .g-logo { height:52px; width:auto; display:block; flex:none; }
+  .g-app { font-weight:700; font-size:17px; color:#512178; border-left:2px solid #e3dcea; padding-left:14px; }
+  .g-pill { margin-left:auto; font-size:14px; background:#f3eef8; color:#512178; padding:6px 12px; border-radius:999px; }
+  @media (max-width:600px) { .g-logo { height:40px; } .g-app { border-left:0; padding-left:0; } }
+  .g-tabs { display:flex; gap:4px; padding:6px 16px 0; background:#512178; }
   .g-tabs button { font:inherit; font-weight:600; color:#fff; background:transparent; border:0; border-radius:8px 8px 0 0; padding:10px 16px; min-height:44px; cursor:pointer; }
-  .g-tabs button[aria-selected=true] { background:var(--g-bg); color:var(--g-brand); }
-  @media (prefers-color-scheme: dark) { .g-tabs button[aria-selected=true] { color:#fff; } }
+  .g-tabs button[aria-selected=true] { background:var(--g-bg); color:#512178; }
+  @media (prefers-color-scheme: dark) { .g-tabs button[aria-selected=true] { color:var(--g-text); } }
   #guided { max-width:820px; margin:0 auto; padding:16px 16px 96px; }
   .g-steps { display:flex; flex-wrap:wrap; gap:6px; list-style:none; padding:0; margin:0 0 14px; }
   .g-steps li { font-size:14px; padding:6px 10px; border-radius:999px; background:var(--g-line); color:var(--g-text); }
   .g-steps li.done { background:var(--g-ok-bg); color:var(--g-ok); }
-  .g-steps li[aria-current=step] { background:var(--g-accent); color:var(--g-accent-text); font-weight:700; }
+  .g-steps li[aria-current=step] { background:var(--g-accent); color:var(--g-accent-text); font-weight:700; box-shadow:inset 0 -3px 0 var(--g-gold); }
   .g-card { background:var(--g-card); border:1px solid var(--g-line); border-radius:12px; padding:18px 20px; margin-bottom:14px; }
   .g-card h1 { font-size:24px; margin:0 0 6px; } .g-card h2 { font-size:18px; margin:0 0 10px; }
   .g-lead { color:var(--g-muted); margin:0 0 14px; }
@@ -38,6 +40,7 @@
   .g-btn:disabled { opacity:.5; cursor:not-allowed; }
   .g-link { font:inherit; background:none; border:0; color:var(--g-accent); text-decoration:underline; cursor:pointer; min-height:44px; padding:0 4px; }
   :focus-visible { outline:3px solid var(--g-focus); outline-offset:2px; }
+  [tabindex="-1"]:focus { outline:none; }   /* step headings get focus only so screen readers announce them */
   .g-row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:10px 0; }
   .g-foot { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-top:6px; }
   .g-muted { color:var(--g-muted); }
@@ -79,8 +82,8 @@
 <body>
 <header class="g-header">
   <div class="g-head-row">
-    <div class="g-logo" aria-hidden="true">WRC<br>logo</div>
-    <div><div class="g-org">Water Resources Center</div><div class="g-app">SDI-12 Node Setup</div></div>
+    <img class="g-logo" src="/*LOGO*/" alt="ECU Water Resources Center">
+    <div class="g-app">SDI-12 Node Setup</div>
     <div class="g-pill" id="gConn" role="status">Not connected</div>
   </div>
   <nav class="g-tabs" role="tablist" aria-label="Views">
