@@ -160,6 +160,24 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     assert.ok(/Send this setup to the node/.test(await txt("#gSendBtns")));
   });
 
+  await check("check node scans 1-9 by default; number 0 only when asked, and a new sensor there is explained", async function () {
+    await fresh();
+    await page.click("#gStartPractice");
+    await page.click("#gConnect");
+    await until(function () { return document.getElementById("gCheckBtns").children.length > 0; }, null, 90000);
+    var l = await page.textContent("#gLog");
+    assert.ok(/AT\+CFGDEV=1I!,0/.test(l) && /AT\+CFGDEV=9I!,0/.test(l), "1-9 scanned");
+    assert.ok(!/AT\+CFGDEV=0I!,0/.test(l), "0 not scanned by default");
+    await page.click("#gCheck0");
+    await textMatches("#gCheckResult", "Number 0: a new sensor that hasn't been given a number yet", 60000);
+    assert.ok(await page.isHidden("#gCheck0") || !(await page.$("#gCheck0")), "button gone after use");
+    await page.click("#gCheckBtns button:has-text('Keep these sensors')");
+    await onStep("sensors");
+    assert.ok(!/Sensor 0/.test(await txt("#gSensorList")), "number 0 is not put in the setup");
+    await page.click("#gFind");
+    await textMatches("#gFindMsg", "It is now sensor 4", 90000);
+  });
+
   await check("Bluetooth: nothing is sent before the PIN; Connect stays disabled with no PIN", async function () {
     await fresh({ ble: true });
     await page.click("#gStartSetup");

@@ -222,7 +222,20 @@
   }
 
   // ---- 2 Check node ----
+  function check0() {
+    work(async function () {
+      $("gCheckNow").textContent = "Looking for a new sensor at number 0…";
+      var res = await detectSensors(B.client, [0], o().sensorTimeoutMs, null, o().idTimeoutMs, false);
+      $("gCheckNow").textContent = "";
+      st.checked0 = true; st.busKnown[0] = res[0].present;
+      if (res[0].present) { st.found = [res[0]].concat(st.found.filter(function (r) { return r.address !== 0; })); }
+      renderCheckResult();
+      announce(res[0].present ? "A new sensor was found at number 0." : "Nothing at number 0.");
+      if (!res[0].present) { box("gAlert", "ok", "Nothing answered at number 0."); }
+    });
+  }
   ENTER.check = function () {
+    st.checked0 = false;
     $("gCheckResult").textContent = ""; $("gCheckBtns").textContent = ""; $("gCheckNow").textContent = "";
     if (st.fwWarn) { box("gCheckResult", "warn", st.fwWarn); }
     work(async function () {
@@ -239,18 +252,20 @@
       prog.value = total;
       st.busKnown = {}; res.forEach(function (r) { st.busKnown[r.address] = r.present; });
       st.found = res.filter(function (r) { return r.present; });
-      st.unknown = st.found.filter(function (r) { return !r.catalogModel && r.mode; });
+      st.unknown = st.found.filter(function (r) { return !r.catalogModel && r.mode && r.address >= 1; });
       $("gCheckNow").textContent = "";
       renderCheckResult();
     });
   };
   function sensorLine(r) {
+    if (r.address === 0) { return "Number 0: a new sensor that hasn't been given a number yet (" + (r.catalogModel ? CATALOG[r.catalogModel].label : r.id.vendor + " " + r.id.model) + ", serial " + r.id.serial + "). Give it one with Find sensor in the next step."; }
     if (r.catalogModel && r.mode) { return "Sensor " + r.address + ": " + CATALOG[r.catalogModel].label + ", serial " + r.id.serial + " (" + (r.mode === "concurrent" ? "read together" : "read one at a time") + ")"; }
     if (!r.catalogModel && r.mode) { return "Sensor " + r.address + ": a sensor type this app doesn't know yet (" + r.id.vendor + " " + r.id.model + ", serial " + r.id.serial + "). You can name its values in the next step."; }
     return "Sensor " + r.address + ": " + (r.catalogModel ? CATALOG[r.catalogModel].label : r.id.model) + ", serial " + r.id.serial + ". It answered but gave no reading; check its wiring.";
   }
   function renderCheckResult() {
-    var out = $("gCheckResult");
+    var out = $("gCheckResult"); out.textContent = "";
+    if (st.fwWarn) { out.appendChild(el("div", { "class": "g-msg warn" }, st.fwWarn)); }
     var ul = el("ul");
     st.found.forEach(function (r) { ul.appendChild(el("li", null, sensorLine(r))); });
     var parts = [el("strong", null, st.found.length ? st.found.length + " sensor" + (st.found.length === 1 ? "" : "s") + " found" : "No sensors found yet.")];
@@ -258,6 +273,12 @@
     parts.push(st.oldSlots ? "The node still has " + st.oldSlots + " setting slot" + (st.oldSlots === 1 ? "" : "s") + " from an earlier setup. They will be cleared when you send the new setup." : "The node has no settings from an earlier setup.");
     var d = el("div", { "class": "g-msg ok" }); parts.forEach(function (p) { d.appendChild(typeof p === "string" ? el("p", null, p) : p); });
     out.appendChild(d);
+    // Numbers 1-9 are checked by default; number 0 (new, unnumbered sensors) only when asked.
+    if (!st.checked0) {
+      var z = el("button", { "class": "g-btn sec small", id: "gCheck0" }, "Also check number 0 (new sensors)");
+      z.addEventListener("click", check0);
+      out.appendChild(z);
+    }
     var btns = $("gCheckBtns"); btns.textContent = "";
     var usable = sensorsFromDetection(st.found);
     function useFound() { var p = cur(); p.sensors = usable; B.setProfile(p); }
