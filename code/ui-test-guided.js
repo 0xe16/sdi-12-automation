@@ -351,22 +351,51 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     assert.ok(/master \+ \d+ changes/.test(await page.textContent("#secCfg details:not(#modelsBox) summary")), "fold-out headings keep their spaces");
   });
 
-  await check("Advanced restyle (narrowest three-panel width, 1401 px): nothing overlaps or sticks out", async function () {
-    await advancedWithContent(1401);
+  await check("Advanced restyle (narrowest three-panel width, 1200 px): nothing overlaps or sticks out", async function () {
+    await advancedWithContent(1200);
     assert.deepStrictEqual(await layoutProblems(), []);
     assert.strictEqual(await page.evaluate(function () { return getComputedStyle(document.getElementById("grid")).gridTemplateColumns.split(" ").length; }), 3);
   });
 
-  await check("Advanced restyle (1280 px laptop): one column, so sensor rows are roomy: Set stays beside its address, serials fit", async function () {
+  await check("Advanced restyle (1280 px laptop): three panels, sensor rows on three lines: Set stays beside its address, serials fit", async function () {
     await advancedWithContent(1280);
     assert.deepStrictEqual(await layoutProblems(), []);
-    assert.strictEqual(await page.evaluate(function () { return getComputedStyle(document.getElementById("grid")).gridTemplateColumns.split(" ").length; }), 1);
+    assert.strictEqual(await page.evaluate(function () { return getComputedStyle(document.getElementById("grid")).gridTemplateColumns.split(" ").length; }), 3);
     var r = await page.evaluate(function () {
       var tr = document.querySelector("#sensorRows tr"), sel = tr.querySelector(".rowAct select"), set = tr.querySelector(".rowAct button"), ser = tr.querySelector("input[placeholder=serial]");
       return { sameLine: Math.abs(sel.getBoundingClientRect().top - set.getBoundingClientRect().top) < 2, serialFits: ser.scrollWidth <= ser.clientWidth };
     });
     assert.ok(r.sameLine, "Set on the same line as its address picker");
     assert.ok(r.serialFits, "the serial is not cut off");
+  });
+
+  async function fitsScreen(w, h) {
+    await fresh({ width: w });
+    await page.setViewportSize({ width: w, height: h });
+    await page.click("#tabAdvanced");
+    await page.check("#connFake"); await page.fill("#pin", "123456"); await page.click("#connect");
+    await until(function () { return /FW v1\.3\.2/.test(document.getElementById("status").textContent); });
+    await page.fill("#probeList", "1-3"); await page.click("#btnScan");
+    await textMatches("#scanMsg", "answered", 60000);
+    await page.click("#useScan");
+    return page.evaluate(function () {
+      return { pageH: document.documentElement.scrollHeight, viewH: window.innerHeight, jump: getComputedStyle(document.querySelector(".adv-jump")).display,
+               panels: ["secBus", "secCfg", "secConsole"].map(function (id) { var e = document.getElementById(id), r = e.getBoundingClientRect(); return { id: id, bottom: r.bottom, scrolls: getComputedStyle(e).overflowY }; }) };
+    });
+  }
+
+  await check("Advanced fits the screen from 1200 px (A + B): no page scroll at 1280x800 and 1920x1080; panels scroll inside; jump links hidden", async function () {
+    for (var sz of [[1280, 800], [1920, 1080]]) {
+      var r = await fitsScreen(sz[0], sz[1]);
+      assert.ok(r.pageH <= r.viewH, sz.join("x") + ": page is " + r.pageH + " px for a " + r.viewH + " px window");
+      r.panels.forEach(function (p) { assert.ok(p.bottom <= r.viewH + 1, sz.join("x") + " " + p.id + " ends at " + Math.round(p.bottom)); assert.strictEqual(p.scrolls, "auto"); });
+      assert.strictEqual(r.jump, "none");
+      assert.deepStrictEqual(await layoutProblems(), []);
+    }
+    // Controls inside a panel that has to scroll can still be reached (Playwright scrolls the panel, as a user would).
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.click("#btnVerify");
+    await textMatches("#cfgMsg", "settings", 60000);
   });
 
   await check("Advanced restyle (phone): one column, same checks", async function () {
@@ -376,8 +405,8 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     assert.strictEqual(cols, 1);
   });
 
-  await check("Advanced restyle: jump links scroll within the one page; Sensor models opens its fold-out", async function () {
-    await fresh();
+  await check("Advanced restyle: jump links scroll within the one page; Sensor models opens its fold-out (below 1200 px)", async function () {
+    await fresh({ width: 1000 });
     await page.click("#tabAdvanced");
     await page.click(".adv-jump a[href='#secConsole']");
     var y = await page.evaluate(function () { return document.getElementById("secConsole").getBoundingClientRect().top; });
