@@ -116,6 +116,24 @@ var BLE_MOCK = function (deveui) {
   }
   async function addByHand(n) { for (var i = 0; i < n; i++) { await page.click("#addSensor"); } }
   function rows(sel) { return page.$$eval(sel, function (t) { return t.length; }); }
+  // Run a common/custom command the way a user does on this page: v3 clicks its button (send, shift+click = edit,
+  // right-click = remove); the guided page's Advanced tab picks it in the Command dropdown and presses Send /
+  // Put in box / Remove.
+  async function cmd(label, how) {
+    how = how || "send";
+    if (!GUIDED) {
+      var sel = label.custom ? "#cmdCustom button:has-text('" + label.text + "')" : "#cmdBtns button:has-text('" + label + "')";
+      if (how === "edit") { await page.click(sel, { modifiers: ["Shift"] }); }
+      else if (how === "remove") { await page.click(sel, { button: "right" }); }
+      else { await page.click(sel); }
+      return;
+    }
+    var text = label.custom ? label.text : label;
+    var value = await page.$$eval("#advCmd option", function (os, t) { var o = os.filter(function (x) { return x.textContent.replace(" (asks first)", "") === t; })[0]; return o ? o.value : null; }, text);
+    if (value === null) { throw new Error("no '" + text + "' in the Command dropdown"); }
+    await page.selectOption("#advCmd", value);
+    await page.click(how === "edit" ? "#advCmdEdit" : how === "remove" ? "#advCmdRemove" : "#advCmdSend");
+  }
 
   // ================= Connection =================
 
@@ -624,11 +642,11 @@ var BLE_MOCK = function (deveui) {
   await check("[Console] Common-command buttons: version, identify for a chosen address, shift+click fills the box", async function () {
     await fresh();
     await connectFake();
-    await page.click("#cmdBtns button:has-text('Version')");
+    await cmd("Version");
     await idle();
     assert.ok(/> AT\+VER=\?[\s\S]*< US915 v1\.3\.2/.test(await log()));
     await page.selectOption("#cmdAddr", "2");
-    await page.click("#cmdBtns button:has-text('Identify 2')", { modifiers: ["Shift"] });
+    await cmd("Identify 2", "edit");
     assert.strictEqual(await page.inputValue("#consoleInput"), "AT+CFGDEV=2I!,0");
   });
 
@@ -636,14 +654,14 @@ var BLE_MOCK = function (deveui) {
     await fresh();
     await connectFake();
     dismissNext = true;
-    await page.click("#cmdBtns button:has-text('Clear slots 1-F')");
+    await cmd("Clear slots 1-F");
     assert.ok(/Erase command slots 1-F/.test(dialogs.pop()));
     assert.ok(!/> AT\+CMDEAR/.test(await log()), "declined: not sent");
-    await page.click("#cmdBtns button:has-text('Clear slots 1-F')");
+    await cmd("Clear slots 1-F");
     await idle();
     assert.ok(/> AT\+CMDEAR=1,15/.test(await log()), "accepted: sent");
     dismissNext = true;
-    await page.click("#cmdBtns button:has-text('Reset node')");
+    await cmd("Reset node");
     assert.ok(/Reset \(reboot\) the node/.test(dialogs.pop()));
     assert.ok(!/> ATZ/.test(await log()));
   });
@@ -657,7 +675,7 @@ var BLE_MOCK = function (deveui) {
     await page.reload(); if (GUIDED) { await page.click("#tabAdvanced"); }
     assert.ok(/AT\+PAYVER=\?/.test(await txt("#cmdCustom")), "kept after reload");
     await connectFake();   // command buttons are disabled while disconnected
-    await page.click("#cmdCustom button", { button: "right" });
+    await cmd({ custom: true, text: "AT+PAYVER=?" }, "remove");
     assert.ok(/Remove the button/.test(dialogs.pop()));
     assert.strictEqual((await txt("#cmdCustom")).trim(), "");
   });

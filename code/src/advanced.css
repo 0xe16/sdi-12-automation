@@ -84,6 +84,10 @@
 #advanced #sensorRows .rowAct select { flex: 1 1 auto; width: auto; min-width: 3.5em; }   /* shrinks so Set never slides under the remove button */
 #advanced #sensorRows .rowAct button { flex: none; }
 
+/* Common commands: one dropdown (built by ui-guided.js) instead of a wall of buttons; v3's buttons stay, hidden,
+   because the dropdown works them. */
+#advanced .cmdBtns { display: none; }
+#advanced .adv-cmds select { flex: 1 1 12em; min-width: 0; }
 /* Console buttons: same targets, tighter text */
 #advanced .cmdBtns { gap: 6px; }
 #advanced .cmdBtns button { padding: 0 10px; font-size: 14px; }

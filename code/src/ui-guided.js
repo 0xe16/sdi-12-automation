@@ -676,6 +676,55 @@
     }).then(function () { show("start"); });
   });
 
+  // ---- Advanced: common commands as one dropdown (2026-11-30) ----
+  // The dropdown drives v3's own command buttons (kept, hidden), so confirmations, the {a} address,
+  // history and the saved custom buttons all behave exactly as in v3: Send = click, Put in box = shift+click,
+  // Remove = the custom button's right-click.
+  (function () {
+    var bar = el("div", { "class": "row adv-cmds" });
+    var lab = el("label", { "for": "advCmd" }, "Command ");
+    var sel = el("select", { id: "advCmd" });
+    var send = el("button", { id: "advCmdSend", "class": "primary", type: "button" }, "Send");
+    var edit = el("button", { id: "advCmdEdit", type: "button", title: "Put the command in the box to edit it before sending" }, "Put in box");
+    var rm = el("button", { id: "advCmdRemove", "class": "danger", type: "button", hidden: "" }, "Remove");
+    bar.appendChild(lab); bar.appendChild(sel); bar.appendChild(send); bar.appendChild(edit); bar.appendChild(rm);
+    $("cmdBtns").parentNode.insertBefore(bar, $("cmdBtns"));
+    var targets = [];
+    function rebuild() {
+      var keep = sel.value;
+      sel.textContent = ""; targets = [];
+      [["cmdBtns", "Common commands"], ["cmdCustom", "Your saved commands"]].forEach(function (g) {
+        var btns = $(g[0]).querySelectorAll("button");
+        if (!btns.length) { return; }
+        var og = el("optgroup", { label: g[1] });
+        btns.forEach(function (b) {
+          var i = targets.length; targets.push({ b: b, custom: g[0] === "cmdCustom" });
+          og.appendChild(el("option", { value: String(i) }, b.textContent + (b.classList.contains("danger") ? " (asks first)" : "")));
+        });
+        sel.appendChild(og);
+      });
+      if (keep && targets[parseInt(keep, 10)]) { sel.value = keep; }
+      sync();
+    }
+    function cur() { return targets[parseInt(sel.value, 10)]; }
+    function sync() {
+      var t = cur();
+      send.disabled = edit.disabled = !t || t.b.disabled;
+      rm.hidden = !(t && t.custom); rm.disabled = !t || t.b.disabled;
+      sel.title = t ? t.b.title : "";
+    }
+    sel.addEventListener("change", sync);
+    send.addEventListener("click", function () { var t = cur(); if (t) { t.b.click(); } });
+    edit.addEventListener("click", function () { var t = cur(); if (t) { t.b.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true })); } });
+    rm.addEventListener("click", function () { var t = cur(); if (t) { t.b.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); } });
+    // Labels follow the address picker, buttons come and go (saved commands) and get enabled on connect.
+    new MutationObserver(rebuild).observe($("cmdBtns"), { childList: true, subtree: true, characterData: true });
+    new MutationObserver(rebuild).observe($("cmdCustom"), { childList: true, subtree: true });
+    new MutationObserver(sync).observe($("cmdBtns"), { attributes: true, subtree: true, attributeFilter: ["disabled"] });
+    new MutationObserver(sync).observe($("cmdCustom"), { attributes: true, subtree: true, attributeFilter: ["disabled"] });
+    rebuild();
+  })();
+
   // ---- Start up ----
   show("start");
   updatePill();
