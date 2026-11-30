@@ -324,11 +324,11 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     await page.fill("#probeList", "5"); await page.click("#btnScan");
     await textMatches("#scanMsg", "answered", 60000);
   }
-  function layoutProblems() {
-    return page.evaluate(function () {
+  function layoutProblems(minH) {
+    return page.evaluate(function (minH) {
       var out = [], vis = function (e) { return e.offsetParent !== null && !e.closest("[hidden]"); };
       var ctrls = Array.prototype.filter.call(document.querySelectorAll("#advanced button, #advanced select, #advanced input[type=text], #advanced input[type=number], #advanced input[type=password]"), vis);
-      ctrls.forEach(function (e) { var r = e.getBoundingClientRect(); if (r.height < 44) { out.push("under 44 px: " + (e.id || e.textContent.trim().slice(0, 20) || e.tagName)); } });
+      ctrls.forEach(function (e) { var r = e.getBoundingClientRect(); if (r.height < minH) { out.push("under " + minH + " px: " + (e.id || e.textContent.trim().slice(0, 20) || e.tagName)); } });
       // No two controls in a sensor row may overlap, and none may stick out of the Sensors panel.
       document.querySelectorAll("#sensorRows tr").forEach(function (tr, i) {
         var cs = Array.prototype.filter.call(tr.querySelectorAll("button, select, input"), vis).map(function (e) { return { e: e, r: e.getBoundingClientRect() }; });
@@ -341,7 +341,7 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
       });
       if (document.documentElement.scrollWidth > window.innerWidth) { out.push("page scrolls sideways: " + document.documentElement.scrollWidth); }
       return out;
-    });
+    }, minH || 44);
   }
 
   await check("Advanced restyle (laptop): 44 px controls, sensor rows on two lines with nothing overlapping, no sideways scroll", async function () {
@@ -390,7 +390,10 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
       assert.ok(r.pageH <= r.viewH, sz.join("x") + ": page is " + r.pageH + " px for a " + r.viewH + " px window");
       r.panels.forEach(function (p) { assert.ok(p.bottom <= r.viewH + 1, sz.join("x") + " " + p.id + " ends at " + Math.round(p.bottom)); assert.strictEqual(p.scrolls, "auto"); });
       assert.strictEqual(r.jump, "none");
-      assert.deepStrictEqual(await layoutProblems(), []);
+      // Short screens (< 900 px tall) use 36 px controls in the fitted layout; taller ones keep 44 px.
+      assert.deepStrictEqual(await layoutProblems(sz[1] < 900 ? 36 : 44), []);
+      var small = await page.evaluate(function () { return Math.round(document.getElementById("btnVerify").getBoundingClientRect().height); });
+      assert.strictEqual(small, sz[1] < 900 ? 36 : 44, sz.join("x") + " button height");
     }
     // Controls inside a panel that has to scroll can still be reached (Playwright scrolls the panel, as a user would).
     await page.setViewportSize({ width: 1280, height: 800 });
