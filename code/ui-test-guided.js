@@ -351,9 +351,22 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     assert.ok(/master \+ \d+ changes/.test(await page.textContent("#secCfg details:not(#modelsBox) summary")), "fold-out headings keep their spaces");
   });
 
-  await check("Advanced restyle (narrowest three-panel width, 1101 px): nothing overlaps or sticks out", async function () {
-    await advancedWithContent(1101);
+  await check("Advanced restyle (narrowest three-panel width, 1401 px): nothing overlaps or sticks out", async function () {
+    await advancedWithContent(1401);
     assert.deepStrictEqual(await layoutProblems(), []);
+    assert.strictEqual(await page.evaluate(function () { return getComputedStyle(document.getElementById("grid")).gridTemplateColumns.split(" ").length; }), 3);
+  });
+
+  await check("Advanced restyle (1280 px laptop): one column, so sensor rows are roomy: Set stays beside its address, serials fit", async function () {
+    await advancedWithContent(1280);
+    assert.deepStrictEqual(await layoutProblems(), []);
+    assert.strictEqual(await page.evaluate(function () { return getComputedStyle(document.getElementById("grid")).gridTemplateColumns.split(" ").length; }), 1);
+    var r = await page.evaluate(function () {
+      var tr = document.querySelector("#sensorRows tr"), sel = tr.querySelector(".rowAct select"), set = tr.querySelector(".rowAct button"), ser = tr.querySelector("input[placeholder=serial]");
+      return { sameLine: Math.abs(sel.getBoundingClientRect().top - set.getBoundingClientRect().top) < 2, serialFits: ser.scrollWidth <= ser.clientWidth };
+    });
+    assert.ok(r.sameLine, "Set on the same line as its address picker");
+    assert.ok(r.serialFits, "the serial is not cut off");
   });
 
   await check("Advanced restyle (phone): one column, same checks", async function () {
