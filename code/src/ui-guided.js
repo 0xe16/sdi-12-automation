@@ -230,16 +230,34 @@
 
   // ---- Start ----
   // Already connected (e.g. in the Advanced tab, or after Set up another node kept the link)? Skip the Connect step.
+  // The optional saved setup file is read when chosen and applied when one of the start choices is pressed.
   function begin(mode, practice) {
+    st.loaded = null;
+    if (st.file) {
+      try { B.applyConfig(st.file.json, "Loaded " + st.file.name + "."); }
+      catch (e) { box("gAlert", "bad", [el("strong", null, "That file couldn't be used."), "It isn't a setup file saved by this app (" + e.message + ")."]); return; }
+      st.loaded = { name: st.file.name, count: st.file.json.sensors.length };
+    }
     st.mode = mode; st.practice = practice;
     var connectedKind = B.client ? (B.transport instanceof FakeNode) : null;
+    var opened = st.loaded ? "Using the saved setup " + st.loaded.name + " (" + st.loaded.count + " sensor" + (st.loaded.count === 1 ? "" : "s") + "). " : "";
     if (B.client && connectedKind === practice) {
       show("check");
-      box("gAlert", "ok", "Using the node you're already connected to" + ($("nodeId").value ? " (" + $("nodeId").value + ")" : "") + ". To use a different node, go Back.");
+      box("gAlert", "ok", opened + "Using the node you're already connected to" + ($("nodeId").value ? " (" + $("nodeId").value + ")" : "") + ". To use a different node, go Back.");
       return;
     }
     show("connect");
+    if (opened) { box("gAlert", "ok", opened + "Now connect to the node."); }
   }
+  function showStartFile() {
+    var f = st.file;
+    $("gStartFileName").textContent = f ? f.name + " (" + f.json.sensors.length + " sensor" + (f.json.sensors.length === 1 ? "" : "s") + ")" : "No file chosen.";
+    $("gStartFileClear").hidden = !f;
+    $("gStartOpen").textContent = f ? "Choose another file…" : "Choose a file…";
+    $("gStartSetupHint").textContent = f ? "Connect, start from the saved setup, send it, test and print the paperwork." : "Connect, add sensors, send the settings, test and print the paperwork.";
+    $("gStartCheckHint").textContent = f ? "Connect and check that the node matches the saved setup." : "Connect and check that its settings are all there.";
+  }
+  $("gStartFileClear").addEventListener("click", function () { st.file = null; showStartFile(); box("gAlert"); $("gStartOpen").focus(); });
   $("gStartSetup").addEventListener("click", function () { begin("setup", false); });
   $("gStartCheck").addEventListener("click", function () { begin("check", false); });
   $("gStartPractice").addEventListener("click", function () { begin("setup", true); });
@@ -251,11 +269,11 @@
       try {
         var j = JSON.parse(r.result);
         if (!Array.isArray(j.sensors)) { throw new Error("This file has no sensor list."); }
-        B.applyConfig(j, "Loaded " + f.name + ".");
-        st.loaded = { name: f.name, count: j.sensors.length };
-        begin("setup", false);
-        box("gAlert", "ok", "Opened " + f.name + " (" + j.sensors.length + " sensor" + (j.sensors.length === 1 ? "" : "s") + "). Now connect to the node.");
-      } catch (e) { box("gAlert", "bad", [el("strong", null, "That file couldn't be opened."), "It isn't a setup file saved by this app (" + e.message + ")."]); }
+        st.file = { name: f.name, json: j };
+        box("gAlert");
+        announce("Saved setup " + f.name + " chosen.");
+      } catch (e) { st.file = null; box("gAlert", "bad", [el("strong", null, "That file couldn't be opened."), "It isn't a setup file saved by this app (" + e.message + ")."]); }
+      showStartFile();
     };
     r.readAsText(f); $("gLoad").value = "";
   });
@@ -719,8 +737,9 @@
       $("gTestLead").textContent = "On a real node you would press its button now. Here, press the button below to make the practice node take a reading.";
       $("gTestPressed").textContent = "Press the practice node's button";
     } else {
-      $("gTestLead").textContent = "First the app notes the node's last stored reading. Then you press the node's button once (1–3 seconds): the node takes a new reading, and its Bluetooth link drops for a moment. That's normal; the app reconnects by itself and checks the new reading.";
-      $("gTestPressed").textContent = "Get ready";
+      $("gTestLead").textContent = "Press the node's button once (1–3 seconds): the node takes a new reading, and its Bluetooth link drops for a moment. That's normal; the app reconnects by itself and checks the new reading.";
+      $("gTestPressed").hidden = true;
+      armTest();   // notes the last stored reading first, so the new one can be told apart
     }
     var b = B.gen ? B.gen.budget.bytes : 0;
     $("gTestBytesLabel").textContent = "It is " + b + " bytes long";
@@ -758,8 +777,9 @@
     }
     st.expectDrop = null;
     if (!rec) {
-      box("gTestResult", "warn", [el("strong", null, "No new reading was stored."), "The node may not have noticed the button press. Press Get ready, then press the node's button again (1–3 seconds)."]);
-      $("gTestPressed").textContent = st.practice ? "Press it again" : "Get ready";
+      box("gTestResult", "warn", [el("strong", null, "No new reading was stored."), st.practice ? "Press the practice node's button again." : "The node may not have noticed the button press. Press Test again, then press the node's button again (1–3 seconds)."]);
+      $("gTestPressed").textContent = st.practice ? "Press it again" : "Test again";
+      $("gTestPressed").hidden = false;
       return;
     }
     judgeRecord(rec);
@@ -775,6 +795,11 @@
       });
       return;
     }
+    armTest();
+  });
+  // Real node: note the last stored reading, then wait for the button press (and the drop it causes).
+  function armTest() {
+    $("gTestPressed").hidden = true;
     work(async function () {
       box("gTestResult", "ok", "Noting the last stored reading…");
       st.testBefore = await baseline();
@@ -804,13 +829,12 @@
           await waitForRecord();
         }, checkAfterPress);
       };
-      $("gTestPressed").hidden = true;
       var d = box("gTestResult", "ok", [el("strong", null, "Now press the node's button once (1–3 seconds)."), "The Bluetooth link will drop for a moment; the app reconnects by itself."]);
       var nodrop = el("button", { "class": "g-btn sec small", id: "gTestNoDrop", type: "button" }, "The link didn't drop: check now");
       nodrop.addEventListener("click", function () { st.expectDrop = null; checkAfterPress(); });
       d.appendChild(nodrop);
-    });
-  });
+    }, armTest);
+  }
   function judgeRecord(rec) {
     var gen = B.gen, want = gen.budget.bytes, kept = Math.min(want, STORED_RECORD_MAX);
     var parts = [], ok = true;
@@ -835,7 +859,7 @@
     $("gTestManual").hidden = false;
     st.tested = true; stepButtons();
     $("gTestPressed").hidden = false;
-    $("gTestPressed").textContent = st.practice ? "Press it again" : "Get ready (test again)";
+    $("gTestPressed").textContent = st.practice ? "Press it again" : "Test again";
     announce(ok ? "Test reading looks right." : "Test reading has problems.");
   }
   $("gTestNext").addEventListener("click", function () { show("paperwork"); });

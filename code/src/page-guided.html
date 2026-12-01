@@ -92,6 +92,10 @@
   /*V3STYLE*/
   /* Restyle of the Advanced tab (guided look, one page with every tool). */
   /*ADVSTYLE*/
+  .g-startfile { border: 1px dashed var(--g-line, #bbb); border-radius: 8px; padding: 8px 12px; margin: 0 0 14px; }
+  .g-startfile p { margin: 0 0 6px; }
+  .g-startfile .g-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  .g-startfile #gStartFileName { overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
@@ -115,10 +119,17 @@
 
   <section class="g-card" data-step="start">
     <h1 tabindex="-1">What would you like to do?</h1>
+    <div class="g-startfile" id="gStartFile">
+      <p><b>Saved setup file</b> <span class="g-muted">(optional)</span>: use a setup you saved earlier with any of the choices below.</p>
+      <div class="g-row">
+        <button class="g-btn sec small" id="gStartOpen" type="button">Choose a file…</button>
+        <span id="gStartFileName" class="g-muted">No file chosen.</span>
+        <button class="g-btn sec small" id="gStartFileClear" type="button" hidden>Don't use it</button>
+      </div>
+    </div>
     <div class="g-choices">
-      <button class="g-choice" id="gStartSetup"><b>Set up a node</b><span>Connect, add sensors, send the settings, test and print the paperwork.</span></button>
-      <button class="g-choice" id="gStartCheck"><b>Check a node that's already set up</b><span>Connect and check that its settings are all there.</span></button>
-      <button class="g-choice" id="gStartOpen"><b>Open a saved setup file</b><span>Start from a setup you saved earlier, then connect.</span></button>
+      <button class="g-choice" id="gStartSetup"><b>Set up a node</b><span id="gStartSetupHint">Connect, add sensors, send the settings, test and print the paperwork.</span></button>
+      <button class="g-choice" id="gStartCheck"><b>Check a node that's already set up</b><span id="gStartCheckHint">Connect and check that its settings are all there.</span></button>
       <button class="g-choice" id="gStartPractice"><b>Practise without hardware</b><span>A pretend node with pretend sensors, for training.</span></button>
     </div>
     <p class="g-muted">Need every tool at once? Use the <button class="g-link" id="gStartAdvanced">Advanced</button> tab.</p>

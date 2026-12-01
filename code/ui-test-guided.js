@@ -50,11 +50,33 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     await onStep("sensors");
   }
 
-  await check("start screen: four plain choices and a way to Advanced; nothing connected", async function () {
+  await check("start screen: three plain choices, an optional saved setup file and a way to Advanced; nothing connected", async function () {
     await fresh();
-    for (var id of ["#gStartSetup", "#gStartCheck", "#gStartOpen", "#gStartPractice"]) { assert.ok(await page.isVisible(id), id); }
+    for (var id of ["#gStartSetup", "#gStartCheck", "#gStartPractice", "#gStartOpen"]) { assert.ok(await page.isVisible(id), id); }
+    assert.ok(await page.isHidden("#gStartFileClear"));
     assert.ok(await page.isHidden("#advanced"));
     assert.strictEqual((await txt("#gConn")).trim(), "Not connected");
+  });
+
+  await check("start screen: a saved setup file chosen first is used by the choice pressed next, and can be dropped", async function () {
+    await fresh();
+    var file = { name: "two.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ tdcMinutes: 30, warmupMs: 5000, nodeName: "Saved-01",
+      sensors: [{ address: 1, model: "solyx14", mode: "concurrent", ttt: 1, values: 4 }, { address: 2, model: "solyx14", mode: "concurrent", ttt: 1, values: 4 }] })) };
+    await page.setInputFiles("#gLoad", file);
+    await textMatches("#gStartFileName", "two.json \\(2 sensors\\)");
+    assert.ok(/matches the saved setup/.test(await txt("#gStartCheckHint")));
+    await page.click("#gStartFileClear");
+    await textMatches("#gStartFileName", "No file chosen");
+    await page.setInputFiles("#gLoad", file);
+    await page.click("#gStartPractice");
+    await onStep("connect");
+    assert.ok(/Using the saved setup two.json/.test(await txt("#gAlert")));
+    await page.click("#gConnect");
+    await onStep("check");
+    await until(function () { return document.getElementById("gCheckBtns").children.length > 0; }, null, 90000);
+    await page.click("#gCheckBtns button:has-text('Keep the opened setup')");
+    await onStep("sensors");
+    assert.ok(/\(2 of up to 9\)/.test(await txt("#gCount")));
   });
 
   await check("practice: whole flow from connect to paperwork, with the stored test reading decoded", async function () {
@@ -487,7 +509,7 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     await textMatches("#gSendResult", "All 51 settings saved", 90000);
     await page.click("#gSendBtns button");
     await onStep("test");
-    await page.click("#gTestPressed");   // Get ready: notes the last stored record before the press
+    // Entering the step notes the last stored record before the press (no Get ready click).
     await textMatches("#gTestResult", "Now press the node's button", 30000);
     await page.evaluate(function () { window.__ble.pressButton(); });   // stores a reading and drops Bluetooth, like the real node
     await textMatches("#gTestResult", "The test reading looks right", 60000);
@@ -506,7 +528,6 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     await textMatches("#gSendResult", "All 51 settings saved", 90000);
     await page.click("#gSendBtns button");
     await page.evaluate(function () { window.__testSettleMs = 1000; });
-    await page.click("#gTestPressed");
     await textMatches("#gTestResult", "Now press the node's button", 30000);
     await page.evaluate(function () { window.__bleOpts = { btOff: true }; window.__ble.pressButton(); });
     await textMatches("#gLink", "couldn't reconnect by itself", 60000);
