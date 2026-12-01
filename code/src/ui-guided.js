@@ -377,6 +377,32 @@
     if (!r.catalogModel && r.mode) { return "Sensor " + r.address + ": a sensor type this app doesn't know yet (" + r.id.vendor + " " + r.id.model + ", serial " + r.id.serial + "). You can name its values in the next step."; }
     return "Sensor " + r.address + ": " + (r.catalogModel ? CATALOG[r.catalogModel].label : r.id.model) + ", serial " + r.id.serial + ". It answered but gave no reading; check its wiring.";
   }
+  // A saved setup file was opened: say in plain words how it differs from what is on the wire (decided 2026-12-01).
+  function modelName(key) { return CATALOG[key] ? CATALOG[key].label : key; }
+  function onWire() { return st.found.filter(function (r) { return r.address >= 1 && r.address <= maxA(); }); }
+  function extraOnWire() {
+    var saved = cur().sensors;
+    return onWire().filter(function (r) { return r.catalogModel && r.mode && !saved.some(function (s) { return s.address === r.address; }); });
+  }
+  function fileDiff() {
+    var saved = cur().sensors, wire = onWire(), lines = [];
+    saved.slice().sort(function (a, b) { return a.address - b.address; }).forEach(function (s) {
+      var r = wire.filter(function (w) { return w.address === s.address; })[0];
+      if (!r) { lines.push("Sensor " + s.address + " (" + modelName(s.model) + ") is in the saved setup but didn't answer."); return; }
+      if (r.catalogModel && r.catalogModel !== s.model) { lines.push("Sensor " + s.address + " is a " + modelName(r.catalogModel) + "; the saved setup has a " + modelName(s.model) + "."); return; }
+      if (!r.catalogModel && CATALOG[s.model] && !CATALOG[s.model].learned) { lines.push("Sensor " + s.address + " is a " + r.id.vendor + " " + r.id.model + "; the saved setup has a " + modelName(s.model) + "."); return; }
+      if (s.serial && r.id && r.id.serial && s.serial !== r.id.serial) { lines.push("Sensor " + s.address + " has serial " + r.id.serial + "; the saved setup has " + s.serial + "."); }
+    });
+    wire.forEach(function (r) {
+      if (saved.some(function (s) { return s.address === r.address; })) { return; }
+      lines.push("Sensor " + r.address + " (" + (r.catalogModel ? modelName(r.catalogModel) : r.id.vendor + " " + r.id.model) + (r.id.serial ? ", serial " + r.id.serial : "") + ") is on the wire but not in the saved setup.");
+    });
+    var d = el("div", { "class": "g-msg " + (lines.length ? "warn" : "ok"), id: "gCheckDiff" });
+    if (!lines.length) { d.appendChild(el("p", null, "The sensors found match the saved setup " + st.loaded.name + ".")); return d; }
+    d.appendChild(el("p", null, "")).appendChild(el("strong", null, "The node's sensors differ from the saved setup " + st.loaded.name + ":"));
+    var ul = el("ul"); lines.forEach(function (l) { ul.appendChild(el("li", null, l)); }); d.appendChild(ul);
+    return d;
+  }
   function renderCheckResult() {
     var out = $("gCheckResult"); out.textContent = "";
     if (st.fwWarn) { out.appendChild(el("div", { "class": "g-msg warn" }, st.fwWarn)); }
@@ -406,6 +432,7 @@
       if (vt >= 0) { p.warmupMs = vt; }
       B.setProfile(p);
     }
+    if (st.loaded) { out.appendChild(fileDiff()); }
     if (st.mode === "check") {
       var c = el("button", { "class": "g-btn" }, "Continue");
       c.addEventListener("click", function () { if (!st.loaded) { useFound(); } show("review"); });
@@ -417,7 +444,16 @@
       u.addEventListener("click", function () { useFound(); st.loaded = null; show("sensors"); });
       var k = el("button", { "class": "g-btn" }, "Keep the opened setup (" + st.loaded.count + " sensors)");
       k.addEventListener("click", function () { show("sensors"); });
-      btns.appendChild(u); btns.appendChild(k);
+      btns.appendChild(u);
+      var extra = extraOnWire();
+      if (extra.length) {
+        var x = el("button", { "class": "g-btn sec", id: "gCheckAddExtra" }, "Add the extra sensors to the saved setup");
+        x.addEventListener("click", function () {
+          var p = cur(); p.sensors = p.sensors.concat(sensorsFromDetection(extra)); B.setProfile(p); show("sensors");
+        });
+        btns.appendChild(x);
+      }
+      btns.appendChild(k);
       return;
     }
     var fresh = el("button", { "class": "g-btn sec" }, "Start fresh");

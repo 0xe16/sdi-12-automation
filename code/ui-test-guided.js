@@ -74,9 +74,16 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     await page.click("#gConnect");
     await onStep("check");
     await until(function () { return document.getElementById("gCheckBtns").children.length > 0; }, null, 90000);
-    await page.click("#gCheckBtns button:has-text('Keep the opened setup')");
+    // The practice node has sensors 1, 2, 3 and 5 (5 is a type the app doesn't know); the file has 1 and 2.
+    var diff = await txt("#gCheckDiff");
+    assert.ok(/differ from the saved setup two.json/.test(diff), diff);
+    assert.ok(/Sensor 3 \(METER Solyx 14, serial SX14000000536\) is on the wire but not in the saved setup/.test(diff), diff);
+    assert.ok(/Sensor 5 \(METER TER12/.test(diff), diff);
+    assert.ok(!/Sensor 1|Sensor 2/.test(diff), "1 and 2 match: " + diff);
+    await page.click("#gCheckAddExtra");
     await onStep("sensors");
-    assert.ok(/\(2 of up to 9\)/.test(await txt("#gCount")));
+    assert.ok(/\(3 of up to 9\)/.test(await txt("#gCount")), "sensor 3 added; 5 waits for its values to be named");
+    assert.ok(/Sensor 5/.test(await txt("#gUnknownList")));
   });
 
   await check("practice: whole flow from connect to paperwork, with the stored test reading decoded", async function () {
