@@ -701,6 +701,52 @@ test("parseStoredRecords reads the bench output: bare slot line, full record, wr
   assert.deepStrictEqual([r[1].len, r[1].bytes.length], [51, 51]);
 });
 
+test("parseStoredRecords reads the 2026-12-01 bench output: dates without leading zeros, a break inside a hex byte", function () {
+  var text = ["Stop Tx events when read sensor data",
+    "0001-0002 2026/12/1 22:29:28 19 0e 1c 01 00 65 00 c2 00 00 00 00 00 6d 00 c1 00 00 00 00 ",
+    "0003-0004 2026/12/1 22:35:42 19 0e 22 01 00 66 00 c2 00 00 00 00 00 6d 00 c1 00 00 00 00 ",
+    "0005-0006 2026/12/1 22:55:42 19 0",
+    "e 1c 01 00 66 00 c2 00 00 00 00 00 6d 00 c2 00 00 00 00 ",
+    "0007-0008 2026/12/1 23:09:43 19 0e 1c 01 00 64 00 be 00 00 00 00 00 6d 00 c2 00 00 00 00 ",
+    "0009-0010 2026/12/1 23:13:21 19 0e 1c 01 00 66 00 c2 00 00 00 00 00 6d 00 c2 00 00 00 00 ",
+    "Start Tx events", "", "OK"].join("\n");
+  var r = core.parseStoredRecords(text);
+  assert.strictEqual(r.length, 5);
+  assert.deepStrictEqual(r.map(function (x) { return x.bytes.length; }), [19, 19, 19, 19, 19]);
+  assert.deepStrictEqual(r[2].bytes.slice(0, 3), [0x0e, 0x1c, 0x01], "the byte cut in two at the line end");
+  assert.strictEqual(r[4].time, "2026/12/01 23:13:21");
+  assert.deepStrictEqual([r[4].first, r[4].last], [9, 10]);
+  // a cut anywhere else: inside the slot, the date, the time and the length
+  var flat = "0009-0010 2026/12/1 23:13:21 19 0e 1c 01 00 66 00 c2 00 00 00 00 00 6d 00 c2 00 00 00 00";
+  [6, 16, 18, 25, 30].forEach(function (at) {
+    var rr = core.parseStoredRecords(flat.slice(0, at) + "\n" + flat.slice(at));
+    assert.strictEqual(rr.length, 1, "cut at " + at);
+    assert.deepStrictEqual([rr[0].first, rr[0].time, rr[0].len, rr[0].bytes.length], [9, "2026/12/01 23:13:21", 19, 19], "cut at " + at);
+  });
+});
+
+test("AT_BUSY_ERROR ends a command at once (bench: the node answers it while sending a reading)", async function () {
+  var node = new core.FakeNode({ latency: 1, busyAfterPress: 5000 });
+  var client = new core.AtClient(node, { timeoutMs: 3000 });
+  node.pressButton();
+  var t0 = Date.now(), r = await client.command("AT+PLDTA=10,0");
+  assert.strictEqual(r.ok, false);
+  assert.ok(/AT_BUSY_ERROR/.test(r.raw.join(" ")));
+  assert.ok(Date.now() - t0 < 1000, "not a timeout");
+});
+
+test("the fake node prints stored records like the real one (dates without zeros, a break every 256 characters)", async function () {
+  var node = new core.FakeNode({ latency: 1 });
+  var client = new core.AtClient(node, { timeoutMs: 2000 });
+  await core.pushCommands(client, core.generateConfig(three).commands);
+  for (var k = 0; k < 4; k++) { node.pressButton(); }
+  var r = await client.command("AT+PLDTA=12,0");
+  assert.ok(r.raw.some(function (l) { return !/^(\d{4}|Stop|Start|OK)/.test(l) && /^[0-9a-f]/.test(l); }), "some line is the tail of a broken one");
+  var recs = core.parseStoredRecords(r.raw.join("\n"));
+  assert.ok(recs.length >= 3);
+  recs.forEach(function (x) { if (x.len) { assert.strictEqual(x.bytes.length, 27); } });
+});
+
 test("practice button press: the fake node packs its own slots; after a push the record decodes to the sensor values", async function () {
   var node = new core.FakeNode({ latency: 1 });
   var client = new core.AtClient(node, { timeoutMs: 2000 });

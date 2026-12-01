@@ -725,12 +725,27 @@
     var b = B.gen ? B.gen.budget.bytes : 0;
     $("gTestBytesLabel").textContent = "It is " + b + " bytes long";
   };
+  // Bench 2026-12-01: for about 15 s after the press the node is reading its sensors and sending; it answers
+  // AT_BUSY_ERROR (or nothing). That returns {busy: true} so the caller just tries again.
   async function lastRecord() {
-    var r = await B.client.command("AT+PLDTA=10,0", 10000);
+    var r;
+    try { r = await B.client.command("AT+PLDTA=10,0", 10000); }
+    catch (e) { if (/Not connected/i.test(e.message)) { throw e; } return { busy: true }; }
+    if (!r.ok) { return { busy: true }; }
     var recs = parseStoredRecords(r.raw.join("\n"));
     return recs.length ? recs[recs.length - 1] : null;
   }
-  function isNew(r, before) { return r && (!before || r.time !== before.time || r.first !== before.first || r.len !== before.len); }
+  // The newest record before the press; tries again while the node is busy.
+  async function baseline() {
+    for (var k = 0; k < 5; k++) {
+      var r = await lastRecord();
+      if (!r || !r.busy) { return r; }
+      box("gTestResult", "ok", "The node is busy. Trying again…");
+      await sleep(st.practice ? 300 : 4000);
+    }
+    throw new Error("The node stayed busy and didn't list its stored readings.");
+  }
+  function isNew(r, before) { return r && !r.busy && (!before || r.time !== before.time || r.first !== before.first || r.len !== before.len); }
   // Look for a record newer than the one noted before the press, for up to a minute (the node powers and reads
   // its sensors first).
   async function waitForRecord() {
@@ -738,7 +753,7 @@
     while (Date.now() - started < 60000) {
       var r = await lastRecord();
       if (isNew(r, st.testBefore)) { rec = r; break; }
-      box("gTestResult", "ok", "Waiting for the node's new reading… " + Math.round((Date.now() - started) / 1000) + " s");
+      box("gTestResult", "ok", (r && r.busy ? "The node is still sending its reading… " : "Waiting for the node's new reading… ") + Math.round((Date.now() - started) / 1000) + " s");
       await sleep(st.practice ? 300 : 4000);
     }
     st.expectDrop = null;
@@ -754,7 +769,7 @@
     if (st.practice) {
       work(async function () {
         box("gTestResult", "ok", "Noting the last stored reading…");
-        st.testBefore = await lastRecord();
+        st.testBefore = await baseline();
         B.transport.pressButton();
         await waitForRecord();
       });
@@ -762,15 +777,22 @@
     }
     work(async function () {
       box("gTestResult", "ok", "Noting the last stored reading…");
-      st.testBefore = await lastRecord();
+      st.testBefore = await baseline();
       // Now wait for the press. The drop it causes is expected: reconnect quietly, then check.
       st.expectDrop = function () {
         st.expectDrop = null;
-        box("gTestResult", "ok", "Button press seen. Reconnecting to the node…");
         work(async function () {
+          // Bench 2026-12-01: the node reads its sensors and sends for about 15 s after the press and doesn't answer
+          // the PIN meanwhile, so wait that out before reconnecting (its Bluetooth is back after ~3 s).
+          var wait = window.__testSettleMs || 15000;   // tests shorten it
+          for (var left = wait; left > 0; left -= 1000) {
+            box("gTestResult", "ok", "Button press seen. The node is taking its reading and sending it… " + Math.ceil(left / 1000) + " s");
+            await sleep(Math.min(1000, left));
+          }
+          box("gTestResult", "ok", "Reconnecting to the node…");
           var r = null;
-          for (var i = 0; i < 6 && !(r && r.ok); i++) {   // Bluetooth comes back a few seconds after the press
-            await sleep(i === 0 ? 2000 : 3000);
+          for (var i = 0; i < 6 && !(r && r.ok); i++) {
+            if (i > 0) { await sleep(3000); }
             r = await B.reconnect();
           }
           if (!r || !r.ok) {

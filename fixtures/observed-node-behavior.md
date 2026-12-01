@@ -199,3 +199,31 @@ A write the node never acknowledged (link half-dead) made the app's retry fail w
 (16:49:06); the link closed 20 s later.
 
 Unexplained: a drop 2 s into `AT+CFGDEV=3C!,3,1` (16:40:41) and one 11 s after connecting (16:48:05); possibly button presses.
+
+### Test reading on the bench (2026-12-01, evening; 2 Solyx at addresses 2 and 3, 19-byte payload)
+```
+> AT+PLDTA=10,0
+< Stop Tx events when read sensor data
+< 0001-0002 2026/12/1 22:27:51 19 0e 1c 01 00 64 00 c2 00 00 00 00 00 6d 00 c1 00 00 00 00 
+< 0003-0004 2026/12/1 22:29:28 19 0e 1c 01 00 65 00 c2 00 00 00 00 00 6d 00 c1 00 00 00 00 
+< 0005-0006 2026/12/1 22:35:42 19 0
+< e 22 01 00 66 00 c2 00 00 00 00 00 6d 00 c1 00 00 00 00 
+...
+< Start Tx events
+< OK
+(button pressed, link drops; reconnected 3 s later)
+> (PIN)                      no answer within 4 s
+> AT+VER=?
+< ***** UpLinkCounter= 23 *****
+< TX on freq 904.300 MHz at DR 3
+< AT_ERROR                   probably the late answer to the PIN (node was already unlocked)
+< txDone
+> AT+PLDTA=10,0
+< AT_BUSY_ERROR
+< RX on freq 924.500 MHz at DR 13 / rxTimeout / RX on freq 923.300 MHz at DR 8 / rxTimeout   (about 6 s later)
+```
+Findings:
+- The date has no leading zeros (`2026/12/1`); the old parser required two digits, so from 1 December no record was recognised.
+- The dump breaks about every 256 characters wherever that falls, even inside a hex byte (`19 0` / `e 22 ...`). Record lines end with a space.
+- After the press the node reads its sensors and sends for about 15 s (uplink at +9 s, RX windows end at +15 s). Meanwhile the PIN gets no answer and commands get `AT_BUSY_ERROR` (which has no OK, so it used to look like a timeout).
+- The new record (time stamp +11 s after the press) was in the next dump at +56 s.

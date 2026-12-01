@@ -658,7 +658,7 @@ AtClient.prototype._run = function (cmd, timeoutMs, isRetry) {
         self._sendPin().then(function () { return self._run(cmd, timeoutMs, true); }).then(resolve, reject);
         return;
       }
-      if (line === "OK" || /^AT_(PARAM_)?ERROR/i.test(line) || /^ERROR/i.test(line)) {
+      if (line === "OK" || /^AT_[A-Z_]*ERROR/i.test(line) || /^ERROR/i.test(line)) {   // AT_ERROR, AT_PARAM_ERROR, AT_BUSY_ERROR (bench)
         clearTimeout(timer);
         self.collector = null;
         var ok = (line === "OK");
@@ -738,6 +738,7 @@ function FakeNode(opts) {
   };
   if (opts.newSensorAt0) { this.sensors[0] = { id: "014METER   SLYX14100SX14000000999", c: { ttt: 1, n: 4 }, m: { ttt: 1, n: 3 }, data: "+1.31+19.4+3" }; }
   this.requirePin = !!opts.requirePin;
+  this.busyAfterPress = opts.busyAfterPress || 0;
   this.fakePin = "123456";
   this.authed = !this.requirePin;
   this.onLine = null;
@@ -786,6 +787,7 @@ FakeNode.prototype._emit = function (lines) {
 
 FakeNode.prototype._handle = function (line) {
   var st = this.state;
+  if (this.busyUntil && Date.now() < this.busyUntil) { if (line !== this.fakePin) { this._emit(["", "", "AT_BUSY_ERROR"]); } return; }
   if (line === this.fakePin) {
     // Real node (bench 2026-12-01): "Correct Password" when it was locked, AT_ERROR when it was already unlocked.
     if (this.authed && this.requirePin && this.pinSeen) { this._emit(["", "AT_ERROR"]); return; }
@@ -814,7 +816,14 @@ FakeNode.prototype._handle = function (line) {
   if (name === "PLDTA") {
     var pm = /^(\d+),0$/.exec(val || "");
     if (!pm) { this._emit(["AT_PARAM_ERROR"]); return; }
-    this._emit(["Stop Tx events when read sensor data"].concat(this._storedLines(parseInt(pm[1], 10)), ["Start Tx events", "OK"]));
+    // Real node (bench 2026-12-01): record lines end with a space, and the output breaks every 256 characters
+    // wherever that falls, even inside a hex byte.
+    var dump = ["Stop Tx events when read sensor data"].concat(this._storedLines(parseInt(pm[1], 10)).map(function (l) { return l + " "; })).join("\n") + "\n";
+    var cut = [];
+    for (var at = 0; at < dump.length; at += 256) { cut.push(dump.slice(at, at + 256)); }
+    var lines = cut.join("\n").split("\n");
+    if (lines[lines.length - 1] === "") { lines.pop(); }
+    this._emit(lines.concat(["Start Tx events", "OK"]));
     return;
   }
   if (name === "CMDEAR") {
@@ -893,12 +902,18 @@ FakeNode.prototype.uplinkPayload = function () {
   }
   return out;
 };
+// opts.busyAfterPress (ms): like the real node (bench 2026-12-01), it then reads its sensors and sends: the PIN gets
+// no answer and commands get AT_BUSY_ERROR until it is done.
 FakeNode.prototype.pressButton = function () {
-  var bytes = this.uplinkPayload();
+  var self = this, bytes = this.uplinkPayload();
   this.records = this.records || [];
   this.records.push({ time: new Date(), bytes: bytes.slice(0, STORED_RECORD_MAX) });
   this.uplinks++;
-  this._emit(["***** UpLinkCounter= " + this.uplinks + " *****", "TX on freq 904.700 MHz at DR 3", "txDone", "RX on freq 923.300 MHz at DR 8", "rxTimeout"]);
+  var radio = ["***** UpLinkCounter= " + this.uplinks + " *****", "TX on freq 904.700 MHz at DR 3", "txDone", "RX on freq 923.300 MHz at DR 8", "rxTimeout"];
+  if (this.busyAfterPress) {
+    this.busyUntil = Date.now() + this.busyAfterPress;
+    setTimeout(function () { self._emit(radio); }, this.busyAfterPress);
+  } else { this._emit(radio); }
   return bytes;
 };
 // Storage groups per record, as in the manual: up to 10 bytes 1, 25 bytes 2, 40 bytes 3, 55 bytes 4.
@@ -911,7 +926,8 @@ FakeNode.prototype._storedLines = function (n) {
     if (e.last < from) { return; }
     if (e.first < from) { for (var k = from; k <= e.last; k++) { lines.push(pad4(k)); } return; }   // window starts mid-record
     var d = e.r.time;
-    var ts = d.getUTCFullYear() + "/" + p2(d.getUTCMonth() + 1) + "/" + p2(d.getUTCDate()) + " " + p2(d.getUTCHours()) + ":" + p2(d.getUTCMinutes()) + ":" + p2(d.getUTCSeconds());
+    // Real node (bench 2026-12-01): no leading zeros in the date ("2026/12/1 22:35:42").
+    var ts = d.getUTCFullYear() + "/" + (d.getUTCMonth() + 1) + "/" + d.getUTCDate() + " " + p2(d.getUTCHours()) + ":" + p2(d.getUTCMinutes()) + ":" + p2(d.getUTCSeconds());
     var hex = e.r.bytes.map(function (b) { return ("0" + b.toString(16)).slice(-2); });
     lines.push(pad4(e.first) + "-" + pad4(e.last) + " " + ts + " " + e.r.bytes.length + " " + hex.slice(0, 30).join(" "));
     if (hex.length > 30) { lines.push(hex.slice(30).join(" ")); }   // long records wrap onto a second line (bench)
@@ -921,23 +937,45 @@ FakeNode.prototype._storedLines = function (n) {
 
 // Parse AT+PLDTA=n,0 output into records: [{ first, last, time: "YYYY/MM/DD hh:mm:ss" (UTC), len, bytes }].
 // Handles a window that starts mid-record (bare slot numbers), wrapped hex lines, and other lines around them.
+// Bench 2026-12-01: the real node prints dates without leading zeros ("2026/12/1 22:35:42") and breaks its output
+// every 256 characters wherever that falls, even inside a hex byte ("... 19 0" / "e 22 01 ..."). So the output
+// is read as a stream of tokens, and a token cut at a line end is joined with the start of the next line.
+var STORED_TOKEN = { slot: /^\d{4}(-\d{4})?$/, date: /^\d{4}\/\d{1,2}\/\d{1,2}$/, time: /^\d{1,2}:\d{1,2}:\d{1,2}$/,
+                     len: /^\d{1,3}$/, hex: /^[0-9a-fA-F]{2}$/ };
 function parseStoredRecords(text) {
-  var recs = [], cur = null;
+  var toks = [];
   String(text || "").split(/\r?\n/).forEach(function (raw) {
-    var line = raw.trim();
-    var m = /^(\d{4})-(\d{4})\s+(\d{4}\/\d{2}\/\d{2}\s+\d{2}:\d{2}:\d{2})\s+(\d+)((?:\s+[0-9a-fA-F]{2})*)$/.exec(line);
-    if (m) {
-      cur = { first: parseInt(m[1], 10), last: parseInt(m[2], 10), time: m[3].replace(/\s+/, " "), len: parseInt(m[4], 10),
-              bytes: m[5].trim() ? m[5].trim().split(/\s+/).map(function (h) { return parseInt(h, 16); }) : [] };
-      recs.push(cur);
-      return;
-    }
-    if (cur && cur.bytes.length < cur.len && /^[0-9a-fA-F]{2}(\s+[0-9a-fA-F]{2})*$/.test(line)) {
-      cur.bytes = cur.bytes.concat(line.split(/\s+/).map(function (h) { return parseInt(h, 16); }));
-      return;
-    }
-    cur = null;
+    if (isRadioNoise(raw.trim())) { return; }
+    var parts = raw.trim().split(/\s+/).filter(Boolean);
+    parts.forEach(function (p, k) { toks.push({ t: p, cut: k === parts.length - 1 }); });   // cut: last on its line
   });
+  var i = 0;
+  // Take the next token if it is a `kind`. A token at a line end is joined with the next one when the joined text is
+  // a `kind` and either piece alone doesn't fit (the piece itself, or the next piece as a `next`).
+  function take(kind, next) {
+    if (i >= toks.length) { return null; }
+    var a = toks[i], re = STORED_TOKEN[kind];
+    if (a.cut && i + 1 < toks.length) {
+      var b = toks[i + 1];
+      if (re.test(a.t + b.t) && (!re.test(a.t) || (next && !STORED_TOKEN[next].test(b.t)))) { i += 2; return a.t + b.t; }
+    }
+    if (!re.test(a.t)) { return null; }
+    i += 1;
+    return a.t;
+  }
+  var recs = [], p2 = function (x) { return ("0" + x).slice(-2); };
+  while (i < toks.length) {
+    var at = i, slot = take("slot", "date");
+    if (!slot) { i = at + 1; continue; }
+    var date = take("date", "time"); if (!date) { continue; }   // a bare slot number: the window starts mid-record
+    var time = take("time", "len"); if (!time) { continue; }
+    var len = take("len", "hex"); if (!len) { continue; }
+    var n = parseInt(len, 10), bytes = [], h;
+    while (bytes.length < n && (h = take("hex", "hex"))) { bytes.push(parseInt(h, 16)); }
+    var sl = slot.split("-"), d = date.split("/"), t = time.split(":");
+    recs.push({ first: parseInt(sl[0], 10), last: parseInt(sl[1] || sl[0], 10),
+                time: d[0] + "/" + p2(d[1]) + "/" + p2(d[2]) + " " + p2(t[0]) + ":" + p2(t[1]) + ":" + p2(t[2]), len: n, bytes: bytes });
+  }
   return recs;
 }
 

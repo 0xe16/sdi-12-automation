@@ -473,8 +473,12 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     await onStep("sensors");
   }
 
-  await check("Test reading on a real node: note the last record first, the button press drops the link, the app reconnects by itself and finds the new reading", async function () {
-    await bleToSensors();
+  await check("Test reading on a real node: note the last record first, the button press drops the link, the app waits while the node is busy, reconnects by itself and finds the new reading", async function () {
+    // Like the bench (2026-12-01): busy for a while after the press (PIN unanswered, AT_BUSY_ERROR), records printed
+    // with dates without zeros and broken every 256 characters. The wait before reconnecting is shortened so the
+    // reconnect lands while the node is still busy.
+    await bleToSensors({ node: { busyAfterPress: 6000 } });
+    await page.evaluate(function () { window.__testSettleMs = 1000; });
     await page.click("#gSensorsDone");
     await page.fill("#gNodeName", "Bench-01");
     await page.click("#gReviewNext");
@@ -487,6 +491,7 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     await textMatches("#gTestResult", "Now press the node's button", 30000);
     await page.evaluate(function () { window.__ble.pressButton(); });   // stores a reading and drops Bluetooth, like the real node
     await textMatches("#gTestResult", "The test reading looks right", 60000);
+    assert.ok(/AT_BUSY_ERROR/.test(await page.textContent("#gLog")), "the busy node was met and waited out");
     assert.strictEqual(await page.evaluate(function () { return window.__ble.requests; }), 1, "no Bluetooth list after the press");
     assert.ok(await page.isHidden("#gLink"), "the expected drop is not shown as an error");
   });
@@ -500,6 +505,7 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     await page.click("#gSendGo");
     await textMatches("#gSendResult", "All 51 settings saved", 90000);
     await page.click("#gSendBtns button");
+    await page.evaluate(function () { window.__testSettleMs = 1000; });
     await page.click("#gTestPressed");
     await textMatches("#gTestResult", "Now press the node's button", 30000);
     await page.evaluate(function () { window.__bleOpts = { btOff: true }; window.__ble.pressButton(); });
