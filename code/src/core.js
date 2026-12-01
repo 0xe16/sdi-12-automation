@@ -695,6 +695,10 @@ AtClient.prototype.unlock = function (timeoutMs) {
       self.collector = function (line) {
         if (/incorrect password/i.test(line)) { done(false, "The node rejected the PIN."); }
         else if (/correct password/i.test(line)) { done(true, "PIN accepted."); }
+        // Bench 2026-12-01: a node that is already unlocked answers the PIN line with AT_ERROR (it reads it as an
+        // unknown command). Carry on at once; if a PIN is needed after all, the next command's
+        // "Incorrect Password" resends it automatically.
+        else if (/^AT_ERROR/i.test(line)) { done(true, "The node was already unlocked."); }
       };
       self.log(">", "(PIN)");
       self.t.write(self.pinFormat.replace("{pin}", self.pin) + self.eol).catch(function (e) { clearTimeout(timer); self.collector = null; reject(e); });
@@ -782,7 +786,11 @@ FakeNode.prototype._emit = function (lines) {
 
 FakeNode.prototype._handle = function (line) {
   var st = this.state;
-  if (line === this.fakePin) { this.authed = true; this._emit(["", "Correct Password"]); return; }
+  if (line === this.fakePin) {
+    // Real node (bench 2026-12-01): "Correct Password" when it was locked, AT_ERROR when it was already unlocked.
+    if (this.authed && this.requirePin && this.pinSeen) { this._emit(["", "AT_ERROR"]); return; }
+    this.authed = true; this.pinSeen = true; this._emit(["", "Correct Password"]); return;
+  }
   if (!this.authed) { this._emit(["Incorrect Password"]); return; }
   var cf = /^AT\+CFGDEV=([^,]+),(\d+)(?:,(\d+))?$/i.exec(line);
   if (cf) { this._cfgdev(line, cf[1], cf[3] === "1"); return; }

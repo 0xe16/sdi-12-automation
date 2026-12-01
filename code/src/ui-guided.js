@@ -6,7 +6,7 @@
   var B = window.__sdi12;
   var STEPS = ["start", "connect", "check", "sensors", "review", "send", "test", "paperwork"];
   var LABELS = { connect: "Connect", check: "Check node", sensors: "Add sensors", review: "Review", send: "Send", test: "Test reading", paperwork: "Paperwork" };
-  var st = { step: "start", mode: "setup", practice: false, loaded: null, found: [], unknown: [], busKnown: {}, maxDone: 0,
+  var st = { visited: {}, resume: null, expectDrop: null, nodeSettings: null, step: "start", mode: "setup", practice: false, loaded: null, found: [], unknown: [], busKnown: {}, maxDone: 0,
              learnDraft: null, learnDet: null, sent: false, tested: false, prevModes: null, lastTraffic: Date.now(), gBusy: false };
 
   function el(tag, attrs, text) {
@@ -31,9 +31,14 @@
   // ---- Plain-language errors: what happened, likely reason, what to do; raw text behind Details ----
   function plain(e) {
     var m = String(e && e.message ? e.message : e);
-    if (/Not connected|connection was closed|Bluetooth is disconnected/i.test(m)) {
-      return { what: "The node stopped responding over Bluetooth.", why: "It switches Bluetooth off after about a minute without activity, or the laptop moved out of range.",
+    if (/Not connected|connection was closed|Bluetooth is disconnected|stopped acknowledging/i.test(m)) {
+      return { what: "The node stopped responding over Bluetooth.", why: "It switches Bluetooth off after about 45 seconds without activity, when its button is pressed, or when the laptop moves out of range.",
                todo: "Press the node's button for 1–3 seconds, then press Reconnect. Your progress is kept.", raw: m, reconnect: true };
+    }
+    // Bench 2026-12-01: both of these mean the node's Bluetooth is off (no button press yet, or it timed out).
+    if (/Connection attempt failed|GATT Server is disconnected|Cannot retrieve services|NetworkError/i.test(m)) {
+      return { what: "The node's Bluetooth is off.", why: "It turns Bluetooth on for a short time after its button is pressed.",
+               todo: "Press the node's button for 1–3 seconds, then connect again.", raw: m, reconnect: true };
     }
     if (/User cancelled|chooser|No device selected/i.test(m)) {
       return { what: "No node was chosen.", why: "The Bluetooth list was closed, or the node was not in it.", todo: "Press the node's button for 1–3 seconds, then press Connect again and pick the node.", raw: m };
@@ -47,19 +52,36 @@
     if (/bluetooth|Web Bluetooth|requestDevice/i.test(m)) {
       return { what: "Bluetooth isn't available.", why: "This browser or computer can't use Bluetooth right now.", todo: "Use Chrome or Edge, check that Bluetooth is switched on, and try again.", raw: m };
     }
-    return { what: "Something went wrong.", why: "", todo: "Try again. If it keeps happening, open the Console at the bottom and send its text to the lab.", raw: m };
+    return { what: "Something went wrong.", why: "", todo: "Try again. If this keeps happening, try reloading the page or reconnecting in the Advanced tab.", raw: m };
   }
+  // Link problems go to the banner under the tabs (visible on both tabs); everything else to the step's alert box.
+  function showLink(p) {
+    var b = $("gLink"); b.textContent = ""; b.hidden = false;
+    var txt = el("div", { "class": "g-grow" });
+    txt.appendChild(el("p", null, "")).appendChild(el("strong", null, p.what));
+    txt.appendChild(el("p", null, (p.why ? p.why + " " : "") + p.todo));
+    b.appendChild(txt);
+    var rb = el("button", { "class": "g-btn", id: "gReconnect", type: "button" }, "Reconnect");
+    rb.addEventListener("click", function () { reconnect(false); });
+    b.appendChild(rb);
+    if (!st.practice) {
+      var ch = el("button", { "class": "g-btn sec", id: "gReconnectPick", type: "button" }, "Choose the node again");
+      ch.title = "Use this if Reconnect doesn't work: the browser's Bluetooth list opens";
+      ch.addEventListener("click", function () { reconnect(true); });
+      b.appendChild(ch);
+    }
+    var det = el("details"); det.appendChild(el("summary", null, "Details")); det.appendChild(el("pre", null, p.raw)); b.appendChild(det);
+    updatePill();
+  }
+  function hideLink() { $("gLink").hidden = true; $("gLink").textContent = ""; }
   function showError(e) {
-    var p = plain(e), parts = [el("strong", null, p.what)];
+    var p = plain(e);
+    if (p.reconnect && st.step !== "connect" && st.step !== "start") { showLink(p); return p; }
+    var parts = [el("strong", null, p.what)];
     if (p.why) { parts.push(p.why); }
     parts.push(p.todo);
     var d = box("gAlert", "bad", parts);
     d.setAttribute("role", "alert");
-    if (p.reconnect) {
-      var rb = el("button", { "class": "g-btn", id: "gReconnect" }, "Reconnect");
-      rb.addEventListener("click", function () { doConnect(true); });
-      d.appendChild(rb);
-    }
     var det = el("details"); det.appendChild(el("summary", null, "Details")); det.appendChild(el("pre", null, p.raw)); d.appendChild(det);
     updatePill();
     return p;
@@ -67,12 +89,39 @@
   function clearError() { box("gAlert"); }
 
   // ---- Busy: one operation at a time, shared with the Advanced tab ----
-  async function work(fn) {
+  // resume: what to run again after a Reconnect if the link drops in the middle of this action (null = nothing).
+  async function work(fn, resume) {
     if (st.gBusy) { return; }
     st.gBusy = true; B.setBusy(true); syncButtons();
     try { clearError(); await fn(); }
-    catch (e) { showError(e); }
+    catch (e) {
+      var p = showError(e);
+      if (p.reconnect && resume) { st.resume = resume; }
+    }
     finally { st.gBusy = false; B.setBusy(false); syncButtons(); }
+  }
+  // Reconnect after a drop: first to the same node without the Bluetooth list; "Choose the node again" (or a
+  // failed quick reconnect) opens the list. Then carry on with what the drop interrupted.
+  function reconnect(pick) {
+    return work(async function () {
+      var r = null;
+      if (!pick && !st.practice && B.canReconnect) {
+        r = await B.reconnect();
+        if (!r.ok && !r.error) { r.error = "Not connected"; }
+        if (r.error) {
+          showLink({ what: "Reconnecting without the Bluetooth list didn't work.", why: "", todo: "Press the node's button for 1–3 seconds, then press Choose the node again.", raw: r.error, reconnect: true });
+          return;
+        }
+      } else {
+        r = await connectNode();
+      }
+      if (r.pin === false) { throw new Error("The node rejected the PIN."); }
+      hideLink(); updatePill(); st.lastTraffic = Date.now();
+      box("gAlert", "ok", "Reconnected. Carrying on where you were.");
+      announce("Reconnected.");
+      var next = st.resume; st.resume = null;
+      if (next) { setTimeout(next, 0); }
+    });
   }
   function syncButtons() {
     var sec = document.querySelector("[data-step=" + st.step + "]");
@@ -98,6 +147,7 @@
     });
   }
   function show(step, opts2) {
+    if (step !== "test") { st.expectDrop = null; }
     st.step = step;
     document.querySelectorAll("#guided [data-step]").forEach(function (s) { s.hidden = s.getAttribute("data-step") !== step; });
     renderSteps();
@@ -105,20 +155,25 @@
     var h = document.querySelector("[data-step=" + step + "] h1");
     if (h) { h.focus(); announce(h.textContent); }
     window.scrollTo(0, 0);
-    if (opts2 && opts2.light) {
-      // Back from the Advanced tab: redraw from the shared state without re-running the step (no rescan, no re-read).
+    var light = opts2 && (opts2.light || (opts2.back && st.visited[step]));
+    if (light) {
+      // Back, or back from the Advanced tab: redraw from what is known without re-running the step (no rescan,
+      // no re-read). Check node keeps its results and offers Check again.
       if (step === "sensors") { renderSensorList(); }
       if (step === "review") { reviewRefresh(false); }
+      if (step === "check" && st.found) { renderCheckResult(); }
+      if (step === "connect" && ENTER.connect) { ENTER.connect(); }
     } else if (ENTER[step]) { ENTER[step](); }
+    st.visited[step] = true;
     stepButtons();
   }
+  // Back = the step before, showing what it had (no rescan). Check mode skips Add sensors (check -> review).
   var BACK = { connect: "start", check: "connect", sensors: "check", review: "sensors", send: "review", test: "send", paperwork: "test" };
   document.querySelectorAll("[data-back]").forEach(function (b) {
     b.addEventListener("click", function () {
       var to = BACK[st.step];
-      if (st.mode === "check" && st.step === "send") { to = "check"; }
-      if (to === "check") { to = "connect"; }   // going back to "check" would rescan; go to Connect instead
-      show(to);
+      if (st.mode === "check" && st.step === "review") { to = "check"; }
+      show(to, { back: true });
     });
   });
 
@@ -129,20 +184,25 @@
   }
   $("gLog").textContent = $("log").textContent;
   B.onLog = function (t, dir, text) {
-    st.lastTraffic = Date.now();
+    if (dir === ">" || dir === "<") { st.lastTraffic = Date.now(); }   // only traffic with the node counts for the keep-alive
     if (dir === "i") { updatePill(); }
     var g = $("gLog"); g.textContent += t + " " + dir + " " + text + "\n";
     if ($("gConsole").open) { g.scrollTop = g.scrollHeight; }
   };
   $("clearLog").addEventListener("click", function () { $("gLog").textContent = ""; });
-  B.onDisconnect = function () { updatePill(); showError(new Error("Not connected: the connection was closed.")); };
-  // Keep-alive (decided): a harmless query about every 40 s while waiting, e.g. while a sensor is being wired.
+  B.onDisconnect = function () {
+    updatePill();
+    if (st.expectDrop) { st.expectDrop(); return; }   // the Test step expects the drop a button press causes
+    showLink(plain(new Error("Not connected: the connection was closed.")));
+  };
+  // Keep-alive (decided): a harmless query while waiting, e.g. while a sensor is being wired. Bench 2026-12-01: the
+  // node drops Bluetooth after about 45 s without traffic (45 s gaps were borderline), so send after 20 s of quiet.
   setInterval(function () {
     if (!B.client || B.busy || st.gBusy || st.practice) { return; }
-    if (Date.now() - st.lastTraffic < 40000) { return; }
+    if (Date.now() - st.lastTraffic < 20000) { return; }
     st.lastTraffic = Date.now();
     B.client.command("AT+VER=?", 5000).catch(function () { /* a drop is reported by onDisconnect */ });
-  }, 5000);
+  }, 2000);
 
   // ---- Tabs ----
   function tab(adv) {
@@ -169,9 +229,20 @@
   });
 
   // ---- Start ----
-  $("gStartSetup").addEventListener("click", function () { st.mode = "setup"; st.practice = false; show("connect"); });
-  $("gStartCheck").addEventListener("click", function () { st.mode = "check"; st.practice = false; show("connect"); });
-  $("gStartPractice").addEventListener("click", function () { st.mode = "setup"; st.practice = true; show("connect"); });
+  // Already connected (e.g. in the Advanced tab, or after Set up another node kept the link)? Skip the Connect step.
+  function begin(mode, practice) {
+    st.mode = mode; st.practice = practice;
+    var connectedKind = B.client ? (B.transport instanceof FakeNode) : null;
+    if (B.client && connectedKind === practice) {
+      show("check");
+      box("gAlert", "ok", "Using the node you're already connected to" + ($("nodeId").value ? " (" + $("nodeId").value + ")" : "") + ". To use a different node, go Back.");
+      return;
+    }
+    show("connect");
+  }
+  $("gStartSetup").addEventListener("click", function () { begin("setup", false); });
+  $("gStartCheck").addEventListener("click", function () { begin("check", false); });
+  $("gStartPractice").addEventListener("click", function () { begin("setup", true); });
   $("gStartOpen").addEventListener("click", function () { $("gLoad").click(); });
   $("gLoad").addEventListener("change", function () {
     var f = $("gLoad").files[0]; if (!f) { return; }
@@ -182,8 +253,7 @@
         if (!Array.isArray(j.sensors)) { throw new Error("This file has no sensor list."); }
         B.applyConfig(j, "Loaded " + f.name + ".");
         st.loaded = { name: f.name, count: j.sensors.length };
-        st.mode = "setup"; st.practice = false;
-        show("connect");
+        begin("setup", false);
         box("gAlert", "ok", "Opened " + f.name + " (" + j.sensors.length + " sensor" + (j.sensors.length === 1 ? "" : "s") + "). Now connect to the node.");
       } catch (e) { box("gAlert", "bad", [el("strong", null, "That file couldn't be opened."), "It isn't a setup file saved by this app (" + e.message + ")."]); }
     };
@@ -201,14 +271,23 @@
     $("gPinHelp").textContent = p ? "The practice node's PIN is 123456." : "The 6 characters on the node's label. It is never saved.";
     if (p && !$("gPin").value) { $("gPin").value = "123456"; }
     $("gPrefix").value = $("namePrefix").value;
+    // Already connected: offer to carry on with this node instead of asking to connect again.
+    var keep = $("gConnectKeep");
+    if (keep) { keep.remove(); }
+    if (B.client && (B.transport instanceof FakeNode) === p) {
+      keep = el("button", { "class": "g-btn", id: "gConnectKeep", type: "button" }, "Continue with this node");
+      keep.addEventListener("click", function () { show("check", { back: true }); });
+      $("gConnect").parentNode.insertBefore(keep, $("gConnect"));
+      $("gConnect").classList.add("sec"); $("gConnect").textContent = "Connect to a different node";
+    } else { $("gConnect").classList.remove("sec"); $("gConnect").textContent = "Connect"; }
   };
   $("gPin").addEventListener("input", stepButtons);
   $("gPin").addEventListener("keydown", function (e) { if (e.key === "Enter" && !$("gConnect").disabled) { e.preventDefault(); doConnect(false); } });
   $("gPrefix").addEventListener("input", function () { $("namePrefix").value = $("gPrefix").value; $("namePrefix").dispatchEvent(new Event("input")); });
   $("gConnect").addEventListener("click", function () { doConnect(false); });
 
-  function doConnect(again) {
-    return work(async function () {
+  // Connect through the browser's Bluetooth list (or the practice node), PIN first, then firmware. Returns v3's result.
+  async function connectNode() {
       if (B.client) { await B.disconnect(); }
       var p = st.practice;
       $(p ? "connFake" : "connBle").checked = true;
@@ -226,7 +305,11 @@
       if (!r.ok) { throw new Error("Not connected"); }
       $("gNodeId").value = $("nodeId").value;
       st.lastTraffic = Date.now();
-      if (again) { box("gAlert", "ok", "Reconnected. Carry on where you were."); updatePill(); return; }
+      return r;
+  }
+  function doConnect() {
+    return work(async function () {
+      var r = await connectNode();
       if (r.fw && r.fw.ok === false) { st.fwWarn = "This node's firmware (v" + r.fw.version + ") is older than v1.3.0. The setup may not work; ask the lab about updating it."; }
       else { st.fwWarn = null; }
       setTimeout(function () { show("check"); }, 0);
@@ -247,7 +330,7 @@
     });
   }
   ENTER.check = function () {
-    st.checked0 = false;
+    st.checked0 = false; st.found = null;
     $("gCheckResult").textContent = ""; $("gCheckBtns").textContent = ""; $("gCheckNow").textContent = "";
     if (st.fwWarn) { box("gCheckResult", "warn", st.fwWarn); }
     work(async function () {
@@ -255,6 +338,7 @@
       prog.max = total; prog.value = 0;
       $("gCheckNow").textContent = "Reading the node's settings…";
       var state = await readNodeState(B.client, function (d) { prog.value = d; });
+      st.nodeSettings = state.settings;
       st.oldSlots = state.slots.filter(function (s) { return !isEmptyReply(s.command) || !isEmptyReply(s.dataconv) || !isEmptyReply(s.datacut); }).length;
       var addrs = []; for (var a = 1; a <= maxA(); a++) { addrs.push(a); }
       var res = await detectSensors(B.client, addrs, o().sensorTimeoutMs, function (i, n, addr) {
@@ -267,7 +351,7 @@
       st.unknown = st.found.filter(function (r) { return !r.catalogModel && r.mode && r.address >= 1; });
       $("gCheckNow").textContent = "";
       renderCheckResult();
-    });
+    }, function () { ENTER.check(); });   // a drop mid-check: after Reconnect, check again
   };
   function sensorLine(r) {
     if (r.address === 0) { return "Number 0: a new sensor that hasn't been given a number yet (" + (r.catalogModel ? CATALOG[r.catalogModel].label : r.id.vendor + " " + r.id.model) + ", serial " + r.id.serial + "). Give it one with Find sensor in the next step."; }
@@ -292,11 +376,21 @@
       out.appendChild(z);
     }
     var btns = $("gCheckBtns"); btns.textContent = "";
+    var again = el("button", { "class": "g-btn sec", id: "gCheckAgain" }, "Check again");
+    again.addEventListener("click", function () { ENTER.check(); });
+    btns.appendChild(again);
     var usable = sensorsFromDetection(st.found);
-    function useFound() { var p = cur(); p.sensors = usable; B.setProfile(p); }
+    // Keeping what is on the node also keeps its reading interval and warm-up (shown and editable in Review).
+    function useFound() {
+      var p = cur(); p.sensors = usable;
+      var ns = st.nodeSettings || {}, tdc = parseInt(ns.TDC, 10), vt = parseInt(ns["12VT"], 10);
+      if (tdc > 0) { p.tdcMinutes = Math.round(tdc / 600) / 100; }
+      if (vt >= 0) { p.warmupMs = vt; }
+      B.setProfile(p);
+    }
     if (st.mode === "check") {
       var c = el("button", { "class": "g-btn" }, "Continue");
-      c.addEventListener("click", function () { if (!st.loaded) { useFound(); } show("send"); });
+      c.addEventListener("click", function () { if (!st.loaded) { useFound(); } show("review"); });
       btns.appendChild(c);
       return;
     }
@@ -363,6 +457,7 @@
       var cands = freeAddrs(), res = null, to = null;
       for (var i = 0; i < cands.length; i++) {
         to = cands[i];
+        st.pendingFind = { serial: id0.serial, to: to };
         box("gFindMsg", "ok", "Found a new sensor (serial " + id0.serial + "). Giving it number " + to + "…");
         res = await readdressSensor(c, 0, to, op.idTimeoutMs, op.sensorTimeoutMs, { before: id0, skipFreeCheck: st.busKnown[to] === false, checkOld: false });
         if (res.ok || !/already answers/.test(res.note)) { break; }
@@ -377,7 +472,27 @@
       }
       st.busKnown[to] = true; st.busKnown[0] = false;
       box("gFindMsg", "ok", "Reading sensor " + to + "…");
-      var det = await probeAddress(c, to, op.sensorTimeoutMs, op.idTimeoutMs, res.id);
+      await addFoundSensor(c, to, res.id);
+      st.pendingFind = null;
+    }, findResume);
+  });
+  // After a drop during Find sensor: see where the sensor ended up (its new number or still 0) and carry on.
+  function findResume() {
+    var pf = st.pendingFind;
+    if (!pf) { return; }
+    work(async function () {
+      var c = B.client, op = o();
+      box("gFindMsg", "ok", "Checking where sensor " + pf.serial + " ended up…");
+      var r = await tryCfgdev(c, "AT+CFGDEV=" + pf.to + "I!,0", op.idTimeoutMs);
+      var id = r ? parseId(r.reply, pf.to) : null;
+      if (id && id.serial === pf.serial) { st.busKnown[pf.to] = true; await addFoundSensor(c, pf.to, id); st.pendingFind = null; return; }
+      st.pendingFind = null;
+      box("gFindMsg", "warn", [el("strong", null, "The sensor didn't get its new number."), "Press Find sensor again."]);
+    }, findResume);
+  }
+  async function addFoundSensor(c, to, idAtTo) {
+      var op = o();
+      var det = await probeAddress(c, to, op.sensorTimeoutMs, op.idTimeoutMs, idAtTo);
       if (!det.catalogModel) {
         if (det.mode && det.data) { st.unknown.push(det); box("gFindMsg", "warn", "Sensor " + to + " is a type this app doesn't know yet. Name its values below."); openLearn(det); }
         else { box("gFindMsg", "warn", "The sensor is now number " + to + " but gave no reading, so it can't be added. Check its wiring, or use the Advanced tab."); }
@@ -391,8 +506,7 @@
       d.appendChild(el("p", null, "Found " + CATALOG[det.catalogModel].label + ", serial " + det.id.serial + ". It is now sensor " + to + "."));
       d.appendChild(el("p", null, freeAddrs().length ? "Connect the next new sensor and press Find sensor, or press That's all my sensors." : "That's the most sensors this setup can hold."));
       announce("Sensor " + to + " added.");
-    });
-  });
+  }
 
   // Learn (plain): one value per number in the reading; the user names them. Divisor and size come from the reading.
   function openLearn(det) {
@@ -551,7 +665,7 @@
       box("gSendSummary", s.ok === rows.length ? "ok" : "warn", s.ok === rows.length ? "The node already has exactly this setup. You can still send it again." :
         [(s.change + s.new) + " setting" + (s.change + s.new === 1 ? "" : "s") + " will change" + (s.stale ? " and " + s.stale + " old setting" + (s.stale === 1 ? "" : "s") + " will be cleared" : "") + ". " + s.ok + " already match."]);
       sendButtons(false);
-    });
+    }, function () { ENTER.send(); });
   };
   function sendProg(d, t) { var p = $("gSendProg"); p.hidden = false; p.max = t; p.value = d; }
   function sendButtons(again) {
@@ -569,7 +683,7 @@
       $("gSendProg").hidden = true;
       B.log("i", "Guided: sent config " + B.gen.configId + (warnings.length ? " (node notes: " + warnings.join(" | ") + ")" : "") + ".");
       reportVerify(rows, false);
-    });
+    }, function () { ENTER.send(); });   // a drop mid-send: after Reconnect, look at the node again, then Send again
   }
   function reportVerify(rows, checkOnly) {
     var bad = rows.filter(function (r) { return r.status !== "ok"; });
@@ -593,11 +707,21 @@
   }
 
   // ---- 6 Test reading ----
+  // Bench 2026-12-01: pressing the node's button while connected drops Bluetooth at once (and turns it back on).
+  // So: read the last stored record BEFORE the press, expect the drop, reconnect to the same node by itself
+  // (no Bluetooth list), then look for the new record. If the quick reconnect fails, the Reconnect banner takes
+  // over and the check carries on after it.
   ENTER.test = function () {
-    st.tested = false; box("gTestResult"); $("gTestManual").hidden = true;
-    $("gTestLead").textContent = st.practice ? "On a real node you would press its button now. Here, press the button below to make the practice node take a reading." :
-      "Press the button on the node once (1–3 seconds). The node takes a reading and stores it; this app then checks that reading.";
-    $("gTestPressed").textContent = st.practice ? "Press the practice node's button" : "I pressed the button";
+    st.tested = false; st.expectDrop = null; st.testBefore = undefined;
+    box("gTestResult"); $("gTestManual").hidden = true;
+    $("gTestPressed").hidden = false;
+    if (st.practice) {
+      $("gTestLead").textContent = "On a real node you would press its button now. Here, press the button below to make the practice node take a reading.";
+      $("gTestPressed").textContent = "Press the practice node's button";
+    } else {
+      $("gTestLead").textContent = "First the app notes the node's last stored reading. Then you press the node's button once (1–3 seconds): the node takes a new reading, and its Bluetooth link drops for a moment. That's normal; the app reconnects by itself and checks the new reading.";
+      $("gTestPressed").textContent = "Get ready";
+    }
     var b = B.gen ? B.gen.budget.bytes : 0;
     $("gTestBytesLabel").textContent = "It is " + b + " bytes long";
   };
@@ -606,24 +730,63 @@
     var recs = parseStoredRecords(r.raw.join("\n"));
     return recs.length ? recs[recs.length - 1] : null;
   }
+  function isNew(r, before) { return r && (!before || r.time !== before.time || r.first !== before.first || r.len !== before.len); }
+  // Look for a record newer than the one noted before the press, for up to a minute (the node powers and reads
+  // its sensors first).
+  async function waitForRecord() {
+    var rec = null, started = Date.now();
+    while (Date.now() - started < 60000) {
+      var r = await lastRecord();
+      if (isNew(r, st.testBefore)) { rec = r; break; }
+      box("gTestResult", "ok", "Waiting for the node's new reading… " + Math.round((Date.now() - started) / 1000) + " s");
+      await sleep(st.practice ? 300 : 4000);
+    }
+    st.expectDrop = null;
+    if (!rec) {
+      box("gTestResult", "warn", [el("strong", null, "No new reading was stored."), "The node may not have noticed the button press. Press Get ready, then press the node's button again (1–3 seconds)."]);
+      $("gTestPressed").textContent = st.practice ? "Press it again" : "Get ready";
+      return;
+    }
+    judgeRecord(rec);
+  }
+  function checkAfterPress() { work(waitForRecord, checkAfterPress); }
   $("gTestPressed").addEventListener("click", function () {
+    if (st.practice) {
+      work(async function () {
+        box("gTestResult", "ok", "Noting the last stored reading…");
+        st.testBefore = await lastRecord();
+        B.transport.pressButton();
+        await waitForRecord();
+      });
+      return;
+    }
     work(async function () {
-      box("gTestResult", "ok", "Waiting for the node's reading…");
-      var before = st.practice ? null : await lastRecord();
-      if (st.practice) { before = await lastRecord(); B.transport.pressButton(); }
-      var rec = null, started = Date.now();
-      // The node first powers the sensors and reads them, so poll for a new record for up to a minute.
-      while (Date.now() - started < 60000) {
-        await sleep(st.practice ? 300 : 4000);
-        var r = await lastRecord();
-        if (r && (!before || r.time !== before.time || r.first !== before.first)) { rec = r; break; }
-        box("gTestResult", "ok", "Waiting for the node's reading… " + Math.round((Date.now() - started) / 1000) + " s");
-      }
-      if (!rec) {
-        box("gTestResult", "warn", [el("strong", null, "No new reading was stored."), "The node may not have noticed the button press. Press it again (1–3 seconds) and then press I pressed the button."]);
-        return;
-      }
-      judgeRecord(rec);
+      box("gTestResult", "ok", "Noting the last stored reading…");
+      st.testBefore = await lastRecord();
+      // Now wait for the press. The drop it causes is expected: reconnect quietly, then check.
+      st.expectDrop = function () {
+        st.expectDrop = null;
+        box("gTestResult", "ok", "Button press seen. Reconnecting to the node…");
+        work(async function () {
+          var r = null;
+          for (var i = 0; i < 6 && !(r && r.ok); i++) {   // Bluetooth comes back a few seconds after the press
+            await sleep(i === 0 ? 2000 : 3000);
+            r = await B.reconnect();
+          }
+          if (!r || !r.ok) {
+            st.resume = checkAfterPress;
+            showLink({ what: "The app couldn't reconnect by itself after the button press.", why: "", todo: "Press Reconnect (or Choose the node again). The test reading is checked right after.", raw: (r && r.error) || "", reconnect: true });
+            return;
+          }
+          updatePill();
+          await waitForRecord();
+        }, checkAfterPress);
+      };
+      $("gTestPressed").hidden = true;
+      var d = box("gTestResult", "ok", [el("strong", null, "Now press the node's button once (1–3 seconds)."), "The Bluetooth link will drop for a moment; the app reconnects by itself."]);
+      var nodrop = el("button", { "class": "g-btn sec small", id: "gTestNoDrop", type: "button" }, "The link didn't drop: check now");
+      nodrop.addEventListener("click", function () { st.expectDrop = null; checkAfterPress(); });
+      d.appendChild(nodrop);
     });
   });
   function judgeRecord(rec) {
@@ -649,7 +812,8 @@
     box("gTestResult", ok ? "ok" : "warn", parts);
     $("gTestManual").hidden = false;
     st.tested = true; stepButtons();
-    $("gTestPressed").textContent = st.practice ? "Press it again" : "Try again";
+    $("gTestPressed").hidden = false;
+    $("gTestPressed").textContent = st.practice ? "Press it again" : "Get ready (test again)";
     announce(ok ? "Test reading looks right." : "Test reading has problems.");
   }
   $("gTestNext").addEventListener("click", function () { show("paperwork"); });
@@ -675,6 +839,20 @@
       updatePill();
     }).then(function () { show("start"); });
   });
+
+  // ---- Advanced: an "i" next to Quick mode with a short explanation (hover, keyboard focus, or tap) ----
+  (function () {
+    var qm = $("quickMode").closest("label");
+    var wrap = el("span", { "class": "adv-tipwrap" });
+    var btn = el("button", { type: "button", "class": "adv-info", id: "quickInfo", "aria-label": "What is quick mode?", "aria-describedby": "quickTip", "aria-expanded": "false" }, "i");
+    var tip = el("span", { role: "tooltip", id: "quickTip", "class": "adv-tip" },
+      "Quick mode skips some checks to save time: Scan bus only identifies sensors (no read test), an address change trusts the sensor's own reply instead of checking again, and Push skips reading every setting back. Use it only when you know the setup is right; press Verify afterwards.");
+    btn.addEventListener("click", function () { var open = wrap.classList.toggle("open"); btn.setAttribute("aria-expanded", String(open)); });
+    btn.addEventListener("keydown", function (e) { if (e.key === "Escape") { wrap.classList.remove("open"); btn.setAttribute("aria-expanded", "false"); } });
+    document.addEventListener("click", function (e) { if (!wrap.contains(e.target)) { wrap.classList.remove("open"); btn.setAttribute("aria-expanded", "false"); } });
+    wrap.appendChild(btn); wrap.appendChild(tip);
+    qm.parentNode.insertBefore(wrap, qm.nextSibling);
+  })();
 
   // ---- Advanced: common commands as one dropdown (2026-11-30) ----
   // The dropdown drives v3's own command buttons (kept, hidden), so confirmations, the {a} address,

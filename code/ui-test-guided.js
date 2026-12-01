@@ -153,6 +153,11 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     await onStep("check");
     await until(function () { return document.getElementById("gCheckBtns").children.length > 0; }, null, 90000);
     await page.click("#gCheckBtns button:has-text('Continue')");
+    await onStep("review");   // check mode also shows Review, with the node's own interval and warm-up
+    assert.strictEqual(await page.inputValue("#gInterval"), "20");
+    assert.strictEqual(await page.inputValue("#gWarmup"), "5");
+    await page.fill("#gNodeName", "Check-02");
+    await page.click("#gReviewNext");
     await onStep("send");
     await textMatches("#gSendSummary", "don't match this setup", 60000);
     var sent = await page.evaluate(function () { return window.__ble.sent; });
@@ -215,12 +220,14 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     await page.click("#gCheckBtns button:has-text('Keep these sensors')");
     await onStep("sensors");
     await page.evaluate(function () { window.__ble.drop(); });
-    await textMatches("#gAlert", "stopped responding over Bluetooth");
-    assert.ok(/Your progress is kept/.test(await txt("#gAlert")));
+    await textMatches("#gLink", "stopped responding over Bluetooth");
+    assert.ok(/Your progress is kept/.test(await txt("#gLink")));
     assert.strictEqual((await txt("#gConn")).trim(), "Not connected");
     var n = (await page.$$("#gSensorList li")).length;
     await page.click("#gReconnect");
     await textMatches("#gAlert", "Reconnected");
+    assert.ok(await page.isHidden("#gLink"), "banner gone");
+    assert.strictEqual(await page.evaluate(function () { return window.__ble.requests; }), 1, "reconnected without the Bluetooth list");
     assert.ok(!(await page.isHidden("[data-step=sensors]")), "still on Add sensors");
     assert.strictEqual((await page.$$("#gSensorList li")).length, n, "sensor list kept");
   });
@@ -451,6 +458,188 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     assert.deepStrictEqual(await contrastProblems(), [], "dark mode");
     assert.strictEqual(await page.evaluate(function () { return getComputedStyle(document.querySelector(".g-header")).backgroundColor; }), "rgb(255, 255, 255)", "header stays white for the logo");
     await page.emulateMedia({ colorScheme: "light" });
+  });
+
+  // ---- Debugging round 2026-12-01 (bench logs) ----
+  async function bleToSensors(opts) {
+    await fresh({ ble: true });
+    if (opts) { await page.evaluate(function (o) { window.__bleOpts = o; }, opts); }
+    await page.click("#gStartSetup");
+    await page.fill("#gPin", "123456");
+    await page.click("#gConnect");
+    await onStep("check");
+    await until(function () { return document.getElementById("gCheckBtns").children.length > 0; }, null, 90000);
+    await page.click("#gCheckBtns button:has-text('Keep these sensors')");
+    await onStep("sensors");
+  }
+
+  await check("Test reading on a real node: note the last record first, the button press drops the link, the app reconnects by itself and finds the new reading", async function () {
+    await bleToSensors();
+    await page.click("#gSensorsDone");
+    await page.fill("#gNodeName", "Bench-01");
+    await page.click("#gReviewNext");
+    await textMatches("#gSendSummary", "will change", 60000);
+    await page.click("#gSendGo");
+    await textMatches("#gSendResult", "All 51 settings saved", 90000);
+    await page.click("#gSendBtns button");
+    await onStep("test");
+    await page.click("#gTestPressed");   // Get ready: notes the last stored record before the press
+    await textMatches("#gTestResult", "Now press the node's button", 30000);
+    await page.evaluate(function () { window.__ble.pressButton(); });   // stores a reading and drops Bluetooth, like the real node
+    await textMatches("#gTestResult", "The test reading looks right", 60000);
+    assert.strictEqual(await page.evaluate(function () { return window.__ble.requests; }), 1, "no Bluetooth list after the press");
+    assert.ok(await page.isHidden("#gLink"), "the expected drop is not shown as an error");
+  });
+
+  await check("Test reading: if the quick reconnect fails, the Reconnect banner takes over and the check carries on after it", async function () {
+    await bleToSensors();
+    await page.click("#gSensorsDone");
+    await page.fill("#gNodeName", "Bench-02");
+    await page.click("#gReviewNext");
+    await textMatches("#gSendSummary", "will change", 60000);
+    await page.click("#gSendGo");
+    await textMatches("#gSendResult", "All 51 settings saved", 90000);
+    await page.click("#gSendBtns button");
+    await page.click("#gTestPressed");
+    await textMatches("#gTestResult", "Now press the node's button", 30000);
+    await page.evaluate(function () { window.__bleOpts = { btOff: true }; window.__ble.pressButton(); });
+    await textMatches("#gLink", "couldn't reconnect by itself", 60000);
+    await page.evaluate(function () { window.__bleOpts = {}; });
+    await page.click("#gReconnect");
+    await textMatches("#gTestResult", "The test reading looks right", 60000);
+  });
+
+  await check("a write the node never acknowledges drops the link with the Reconnect banner (no 'GATT operation already in progress')", async function () {
+    await fresh({ ble: true });
+    await page.evaluate(function () { window.__bleOpts = { hangOn: "AT+ALLDATAMOD=?" }; });
+    await page.click("#gStartSetup");
+    await page.fill("#gPin", "123456");
+    await page.click("#gConnect");
+    await textMatches("#gLink", "stopped responding over Bluetooth", 30000);
+    var l = await page.textContent("#gLog");
+    assert.ok(/stopped acknowledging Bluetooth writes/.test(l));
+    assert.ok(!/already in progress/.test(l));
+    assert.ok(await page.evaluate(function () { return window.__ble.maxInflight; }) <= 1, "writes never overlap");
+  });
+
+  await check("a drop in the middle of Check node: after Reconnect the check runs again by itself", async function () {
+    await fresh({ ble: true });
+    await page.evaluate(function () { window.__bleOpts = { dropOn: "AT+CFGDEV=3I!" }; });
+    await page.click("#gStartSetup");
+    await page.fill("#gPin", "123456");
+    await page.click("#gConnect");
+    await textMatches("#gLink", "stopped responding", 60000);
+    await page.evaluate(function () { window.__bleOpts = {}; });
+    await page.click("#gReconnect");
+    await until(function () { return /sensors? found/.test(document.getElementById("gCheckResult").textContent); }, null, 90000);
+  });
+
+  await check("a drop while Find sensor is giving a sensor its number: after Reconnect the app finds where it ended up", async function () {
+    await fresh({ ble: true });
+    await page.evaluate(function () { window.__bleOpts = { node: { newSensorAt0: true } }; });
+    await page.click("#gStartSetup");
+    await page.fill("#gPin", "123456");
+    await page.click("#gConnect");
+    await until(function () { return document.getElementById("gCheckBtns").children.length > 0; }, null, 90000);
+    await page.click("#gCheckBtns button:has-text('Keep these sensors')");
+    await page.evaluate(function () { window.__bleOpts = { node: { newSensorAt0: true }, dropOn: "A4!" }; });   // drops right after the address change is sent
+    await page.click("#gFind");
+    await textMatches("#gLink", "stopped responding", 60000);
+    await page.evaluate(function () { window.__bleOpts = {}; });
+    await page.click("#gReconnect");
+    await textMatches("#gFindMsg", "It is now sensor 4", 90000);
+  });
+
+  await check("Back goes to the previous step and keeps its results (no rescan); Check again rescans", async function () {
+    await fresh();
+    await page.click("#gStartPractice"); await page.click("#gConnect");
+    await until(function () { return document.getElementById("gCheckBtns").children.length > 0; }, null, 90000);
+    await page.click("#gCheckBtns button:has-text('Keep these sensors')");
+    await onStep("sensors");
+    var before = (await page.textContent("#gLog")).length;
+    await page.click("[data-step=sensors] [data-back]");
+    await onStep("check");
+    assert.ok(/4 sensors found/.test(await txt("#gCheckResult")), "results kept");
+    assert.strictEqual((await page.textContent("#gLog")).length, before, "nothing sent to the node");
+    await page.click("#gCheckAgain");
+    await until(function () { return /Looking for a sensor/.test(document.getElementById("gCheckNow").textContent); }, null, 30000);
+  });
+
+  await check("already connected (e.g. in Advanced): Set up a node skips the Connect step", async function () {
+    await fresh();
+    await page.click("#tabAdvanced");
+    await page.check("#connFake"); await page.fill("#pin", "123456"); await page.click("#connect");
+    await until(function () { return /FW v1\.3\.2/.test(document.getElementById("status").textContent); });
+    await page.click("#tabGuided");
+    await page.click("#gStartPractice");
+    await onStep("check");
+    assert.ok(/already connected to/.test(await txt("#gAlert")));
+    await page.click("[data-step=check] [data-back]");
+    await onStep("connect");
+    assert.ok(await page.isVisible("#gConnectKeep"), "Continue with this node offered");
+  });
+
+  await check("a link problem while on the Advanced tab shows the Reconnect banner there too", async function () {
+    await fresh({ ble: true });
+    await page.click("#gStartSetup");
+    await page.fill("#gPin", "123456");
+    await page.click("#gConnect");
+    await until(function () { return document.getElementById("gCheckBtns").children.length > 0; }, null, 90000);
+    await page.click("#tabAdvanced");
+    await page.evaluate(function () { window.__ble.drop(); });
+    await until(function () { var b = document.getElementById("gLink"); return !b.hidden && b.offsetParent !== null; });
+    await page.click("#gReconnect");
+    await until(function () { return /Connected \(BLE\)/.test(document.getElementById("status").textContent); }, null, 30000);
+  });
+
+  await check("plain wording: unknown errors suggest reloading or reconnecting in Advanced; 'connection attempt failed' means Bluetooth is off", async function () {
+    await fresh({ ble: true });
+    await page.evaluate(function () { window.__bleOpts = { btOff: true }; });
+    await page.click("#gStartSetup");
+    await page.fill("#gPin", "123456");
+    await page.click("#gConnect");
+    await textMatches("#gAlert", "The node's Bluetooth is off");
+    var src = fs.readFileSync(path.join(__dirname, "src", "ui-guided.js"), "utf8");
+    assert.ok(/try reloading the page or reconnecting in the Advanced tab/.test(src));
+    assert.ok(!/send its text to the lab/.test(src));
+  });
+
+  await check("keep-alive: sent after 20 s without node traffic; the app's own messages don't reset the timer", async function () {
+    await fresh({ ble: true });
+    await page.clock.install();
+    await page.reload();
+    await page.click("#tabAdvanced");
+    await page.check("#connBle"); await page.fill("#pin", "123456"); await page.click("#connect");
+    await until(function () { return /FW v1\.3\.2/.test(document.getElementById("status").textContent); });
+    var count = function () { return page.evaluate(function () { return (window.__ble.sent.match(/AT\+VER=\?/g) || []).length; }); };
+    var n0 = await count();
+    await page.clock.runFor(15000);
+    assert.strictEqual(await count(), n0, "nothing sent after 15 s");
+    await page.evaluate(function () { window.__sdi12.log("i", "an app message, not node traffic"); });
+    await page.clock.runFor(7000);
+    assert.strictEqual(await count(), n0 + 1, "one keep-alive about 20 s after the last node traffic");
+  });
+
+  await check("Quick mode has an i button with a short explanation (hover, focus or tap)", async function () {
+    await fresh();
+    await page.click("#tabAdvanced");
+    assert.ok(await page.isHidden("#quickTip"));
+    await page.click("#quickInfo");
+    assert.ok(await page.isVisible("#quickTip"));
+    assert.ok(/skips some checks/.test(await txt("#quickTip")));
+    assert.strictEqual(await page.getAttribute("#quickInfo", "aria-label"), "What is quick mode?");
+  });
+
+  await check("console is a side panel on wide screens: opening it does not cover the step", async function () {
+    await fresh({ width: 1280 });
+    await page.click("#gStartPractice");
+    await page.click("#gConsole summary");
+    var r = await page.evaluate(function () {
+      var c = document.getElementById("gConsole").getBoundingClientRect(), m = document.querySelector("#guided [data-step=connect]").getBoundingClientRect();
+      return { consoleLeft: c.left, cardRight: m.right, consoleW: c.width };
+    });
+    assert.ok(r.consoleW > 300, "panel opened (" + Math.round(r.consoleW) + " px)");
+    assert.ok(r.cardRight <= r.consoleLeft + 1, "the step card is not covered");
   });
 
   if (ctx) { await ctx.close(); }

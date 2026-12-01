@@ -70,9 +70,24 @@
   .g-table th { font-size:14px; color:var(--g-muted); }
   .g-code { font:13px/1.45 ui-monospace,Consolas,monospace; background:var(--g-bg); border-radius:8px; padding:10px; white-space:pre-wrap; word-break:break-all; max-height:320px; overflow:auto; }
   .g-check { display:flex; gap:10px; align-items:flex-start; margin:8px 0; } .g-check input { width:22px; height:22px; margin-top:2px; flex:none; }
+  .g-link-banner { background:var(--g-bad-bg); color:var(--g-bad); border-top:2px solid var(--g-bad); padding:10px 16px; display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; }
+  .g-link-banner p { margin:0; } .g-link-banner .g-grow { flex:1 1 320px; }
+  .g-link-banner details { flex-basis:100%; } .g-link-banner pre { white-space:pre-wrap; word-break:break-all; font-size:13px; margin:4px 0 0; }
   .g-console { position:fixed; left:0; right:0; bottom:0; background:#1d2327; color:#cfd6db; z-index:20; }
   .g-console summary { padding:12px 16px; cursor:pointer; min-height:44px; }
   .g-console pre { margin:0; padding:0 16px 12px; max-height:40vh; overflow:auto; font:12px/1.45 ui-monospace,Consolas,monospace; white-space:pre-wrap; word-break:break-all; }
+  /* Wide screens: the console is a side panel next to the steps (a slim tab when closed), so the page stays visible. */
+  @media (min-width: 1000px) {
+    body:has(> #guided:not([hidden])) { display:grid; grid-template-columns:minmax(0,1fr) auto; grid-template-rows:auto 1fr; min-height:100vh; }
+    body:has(> #guided:not([hidden])) > .g-header { grid-column:1 / -1; }
+    body:has(> #guided:not([hidden])) > #guided { grid-column:1; grid-row:2; padding-bottom:24px; width:100%; }
+    .g-console { position:sticky; top:0; grid-column:2; grid-row:2; align-self:start; height:100vh; left:auto; right:auto; bottom:auto;
+      width:52px; border-left:1px solid #000; overflow:hidden; }
+    .g-console summary { writing-mode:vertical-rl; padding:16px 14px; white-space:nowrap; }
+    .g-console[open] { width:min(460px, 38vw); }
+    .g-console[open] summary { writing-mode:horizontal-tb; }
+    .g-console pre { max-height:calc(100vh - 60px); }
+  }
   /* Advanced tab = the v3 page, its styles scoped to #advanced by the build. */
   /*V3STYLE*/
   /* Restyle of the Advanced tab (guided look, one page with every tool). */
@@ -90,6 +105,8 @@
     <button role="tab" id="tabGuided" aria-selected="true" aria-controls="guided">Guided setup</button>
     <button role="tab" id="tabAdvanced" aria-selected="false" aria-controls="advanced">Advanced</button>
   </nav>
+  <!-- Bluetooth link problems show here, on both tabs, with Reconnect. -->
+  <div id="gLink" class="g-link-banner" role="alert" hidden></div>
 </header>
 
 <main id="guided" role="tabpanel" aria-labelledby="tabGuided">

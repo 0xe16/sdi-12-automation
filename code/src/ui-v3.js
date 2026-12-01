@@ -460,6 +460,34 @@
   });
 
   // ---- Connection ----
+  // A Bluetooth drop: fail what is in flight, keep the device so it can be reconnected without the Bluetooth list.
+  var lastBle = null;
+  function bleDropped() {
+    if (client) { client.markClosed(); }
+    if (transport instanceof BleTransport) { lastBle = transport; }
+    client = null; transport = null; setStatus("Disconnected."); updateButtons();
+    if (window.__sdi12.onDisconnect) { window.__sdi12.onDisconnect(); }
+  }
+  // Reconnect to the node chosen before (its button turns Bluetooth back on), then PIN and firmware as on Connect.
+  // Same result shape as connect(). Throws only when there is no earlier node to reconnect to.
+  async function reconnectSame() {
+    if (!lastBle) { throw new Error("No node to reconnect to: use Connect."); }
+    var result = { ok: false, error: null, pin: null, fw: null };
+    busy = true; updateButtons();
+    try {
+      await lastBle.reconnect();
+      transport = lastBle; transport.onDisconnect = bleDropped;
+      client = new AtClient(transport, Object.assign(opts(), { log: logLine }));
+      logLine("i", "Reconnected (BLE)."); setStatus("Connected (BLE)."); fwText = "";
+      if ($("pin").value) { var u = await unlockAndRead(); result.pin = u.pin; result.fw = u.fw; }
+      result.ok = !!client;
+    } catch (e) {
+      client = null; transport = null; setStatus("Not connected.");
+      logLine("i", "Reconnect failed: " + e.message);
+      result.error = e.message;
+    } finally { busy = false; updateButtons(); }
+    return result;
+  }
   // Returns { ok, error, pin: true|false|null (accepted / rejected / not sent), fw: readFirmware result } for the guided page.
   async function connect() {
     msg("fwMsg", "", ""); msg("scanMsg", "", ""); msg("cfgMsg", "", "");
@@ -468,7 +496,7 @@
     try {
       if (ble) {
         transport = new BleTransport(opts);
-        transport.onDisconnect = function () { if (client) { client.markClosed(); } client = null; transport = null; setStatus("Disconnected."); updateButtons(); if (window.__sdi12.onDisconnect) { window.__sdi12.onDisconnect(); } };
+        transport.onDisconnect = bleDropped;
       } else { transport = new FakeNode({ requirePin: $("fakePin").checked, newSensorAt0: $("fakeNew").checked }); }
       client = new AtClient(transport, Object.assign(opts(), { log: logLine }));
       busKnown = {}; scanRes = []; renderScanBox();
@@ -878,7 +906,8 @@
     get profile() { return profile; }, get transport() { return transport; }, get gen() { return gen; },
     get client() { return client; }, get busy() { return busy; }, get fwVersion() { return fwVersion; },
     onLog: null, onDisconnect: null,
-    log: logLine, opts: opts, connect: connect, disconnect: disconnect,
+    log: logLine, opts: opts, connect: connect, disconnect: disconnect, reconnect: reconnectSame,
+    get canReconnect() { return !!lastBle; },
     setBusy: function (b) { busy = !!b; updateButtons(); },
     setProfile: function (p) { profile = p; $("tdcMin").value = p.tdcMinutes; $("warmup").value = p.warmupMs; renderSensors(); refresh(); return gen; },
     refresh: function () { renderSensors(); refresh(); return gen; },

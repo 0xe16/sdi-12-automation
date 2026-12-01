@@ -161,3 +161,41 @@ Stored records:
 (Long records can wrap onto a second line in the BLE output. Timestamps are UTC.)
 
 Push of a 3-sensor concurrent config: 16 commands, each answered with a blank line and OK; `AT+DR=3` also prints `Attention:Take effect after AT+ADR=0`. Read-back of all 51 settings took about 4 s.
+
+## Bench sessions 2026-12-01 (US915 v1.3.2, Web Bluetooth, the guided page and Advanced)
+
+DevEUI replaced with the fake `A840410000000000`. Times are local.
+
+PIN sent to a node that is already unlocked: `AT_ERROR` (not "Correct Password"); the next command works without a PIN:
+```
+17:00:46 > (PIN)
+17:00:46 < Correct Password
+...
+17:01:46 > (PIN)
+17:01:46 < (blank line)
+17:01:46 < AT_ERROR
+17:01:50 > AT+VER=?
+17:01:50 < US915 v1.3.2
+17:01:50 < OK
+```
+The same happened right after reconnecting (16:40:04, with radio lines around it, and 16:48:52).
+
+Idle limit about 45 s: with only the keep-alive running every 45 s the link lived from 17:00:46 to 17:06:16, three 45 s gaps
+survived and the fourth (17:05:31 -> 17:06:16) got no answer; closed at 17:06:46. A 47 s idle gap on another session dropped.
+
+Pressing the node's button while connected drops the link at once (busy or not):
+```
+17:29:12 > AT+VER=?
+17:29:12 < US915 v1.3.2
+17:29:12 < OK
+-- button press --
+17:29:17 i Bluetooth connection closed.
+```
+
+When the node's Bluetooth is off, Chrome reports `Connection Error: Connection attempt failed.` or, right as it switches off,
+`GATT Server is disconnected. Cannot retrieve services.`
+
+A write the node never acknowledged (link half-dead) made the app's retry fail with `GATT operation already in progress.`
+(16:49:06); the link closed 20 s later.
+
+Unexplained: a drop 2 s into `AT+CFGDEV=3C!,3,1` (16:40:41) and one 11 s after connecting (16:48:05); possibly button presses.

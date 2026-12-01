@@ -728,3 +728,17 @@ test("practice button press: a negative reading is stored as two's complement", 
   var b = node.uplinkPayload();
   assert.deepStrictEqual(b.slice(3), [0x00, 0x77, 0xFF, 0xDD]);
 });
+
+test("PIN answered with AT_ERROR (node already unlocked, bench 2026-12-01): unlock carries on at once", async function () {
+  var node = new core.FakeNode({ latency: 1, requirePin: true });
+  var client = new core.AtClient(node, { timeoutMs: 2000, pin: "123456" });
+  var u1 = await client.unlock();
+  assert.strictEqual(u1.ok, true);
+  assert.strictEqual(u1.note, "PIN accepted.");
+  var t0 = Date.now();
+  var u2 = await client.unlock(4000);
+  assert.strictEqual(u2.ok, true);
+  assert.strictEqual(u2.note, "The node was already unlocked.");
+  assert.ok(Date.now() - t0 < 1000, "no 4 s wait");
+  assert.strictEqual((await client.command("AT+TDC=?")).reply, "1200000");
+});

@@ -142,3 +142,13 @@
   #advanced th, #advanced td { padding: 5px 6px; }
   #advanced pre#cmdList { max-height: 90px; }   /* the full list still scrolls inside its box */
 }
+
+/* "i" next to Quick mode: a 44 px (36 px on short screens) target with a small round icon; the tip shows on hover,
+   keyboard focus, or tap (.open). */
+#advanced .adv-tipwrap { position: relative; display: inline-flex; align-items: center; margin-left: -8px; }
+#advanced button.adv-info { min-width: 44px; padding: 0; border: 0; background: transparent; display: inline-grid; place-items: center; font: italic 700 14px/1 Georgia, serif; color: var(--g-accent); }
+#advanced button.adv-info::before { content: ""; position: absolute; width: 22px; height: 22px; border: 2px solid var(--g-accent); border-radius: 50%; }
+#advanced .adv-tip { display: none; position: absolute; z-index: 30; top: calc(100% + 4px); left: 50%; transform: translateX(-50%); width: min(320px, 80vw);
+  background: var(--g-text); color: var(--g-card); font-size: 13px; line-height: 1.4; padding: 8px 10px; border-radius: 8px; box-shadow: 0 4px 16px #0004; }
+#advanced .adv-tipwrap:hover .adv-tip, #advanced .adv-tipwrap.open .adv-tip, #advanced button.adv-info:focus-visible + .adv-tip { display: block; }
+@media (min-width: 1200px) and (max-height: 899px) { #advanced button.adv-info { min-width: 36px; } }

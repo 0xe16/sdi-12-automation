@@ -10,6 +10,7 @@
     this.idle = null;
     this.dec = new TextDecoder();
     this.enc = new TextEncoder();
+    this.wq = Promise.resolve();   // writes run one at a time (Chrome refuses overlapping GATT operations)
   }
   BleTransport.prototype.connect = async function () {
     var self = this;
@@ -22,11 +23,31 @@
     BleTransport.current = this;
     this._onGatt = function () { logLine("i", "Bluetooth connection closed."); if (self.onDisconnect) { self.onDisconnect(); } };
     this.device.addEventListener("gattserverdisconnected", this._onGatt);
+    await this._openGatt();
+  };
+  BleTransport.prototype._openGatt = async function () {
+    var self = this;
     var server = await this.device.gatt.connect();
     var svc = await server.getPrimaryService(BLE_SERVICE);
     this.ch = await svc.getCharacteristic(BLE_CHAR);
     await this.ch.startNotifications();
-    this.ch.addEventListener("characteristicvaluechanged", function (e) { self._feed(self.dec.decode(e.target.value)); });
+    if (this._onValue && this._valueCh) { this._valueCh.removeEventListener("characteristicvaluechanged", this._onValue); }
+    this._onValue = function (e) { self._feed(self.dec.decode(e.target.value)); };
+    this._valueCh = this.ch;
+    this.ch.addEventListener("characteristicvaluechanged", this._onValue);
+    this.buf = ""; this.wq = Promise.resolve();
+  };
+  // Reconnect to the node chosen before, without the browser's Bluetooth list (its button turns Bluetooth back on).
+  BleTransport.prototype.reconnect = async function () {
+    if (!this.device) { throw new Error("No node was chosen before."); }
+    if (!this._onGatt) {
+      var self = this;
+      this._onGatt = function () { logLine("i", "Bluetooth connection closed."); if (self.onDisconnect) { self.onDisconnect(); } };
+      this.device.addEventListener("gattserverdisconnected", this._onGatt);
+    }
+    BleTransport.current = this;
+    logLine("i", "Reconnecting to " + (this.device.name || "the node") + " (no Bluetooth list)...");
+    await this._openGatt();
   };
   BleTransport.prototype._detach = function () {
     if (this.device && this._onGatt) { this.device.removeEventListener("gattserverdisconnected", this._onGatt); }
@@ -35,16 +56,33 @@
   BleTransport.prototype.disconnect = async function () {
     if (this.device && this.device.gatt.connected) { this.device.gatt.disconnect(); }
   };
-  BleTransport.prototype.write = async function (text) {
+  // Writes are queued so they never overlap. A chunk the node never acknowledges within 5 s means the link is
+  // dead (seen on the bench as "GATT operation already in progress" on the next command): drop it so the app shows
+  // the Reconnect message instead of waiting on a half-open link.
+  BleTransport.prototype.write = function (text) {
+    var self = this;
+    var run = function () { return self._write(text); };
+    var p = this.wq.then(run, run);
+    this.wq = p.catch(function () {});
+    return p;
+  };
+  BleTransport.prototype._write = async function (text) {
     if (!this.device || !this.device.gatt.connected) { throw new Error("Not connected: Bluetooth is disconnected."); }
-    var o = this.getOpts();
+    var o = this.getOpts(), self = this;
     var data = this.enc.encode(text);
     for (var i = 0; i < data.length; i += o.chunk) {
       var part = data.slice(i, i + o.chunk);
-      var p = this.ch.properties;
-      if (p.write && this.ch.writeValueWithResponse) { await this.ch.writeValueWithResponse(part); }
-      else if (p.writeWithoutResponse) { await this.ch.writeValueWithoutResponse(part); }
-      else { await this.ch.writeValue(part); }
+      var p = this.ch.properties, op;
+      if (p.write && this.ch.writeValueWithResponse) { op = this.ch.writeValueWithResponse(part); }
+      else if (p.writeWithoutResponse) { op = this.ch.writeValueWithoutResponse(part); }
+      else { op = this.ch.writeValue(part); }
+      var timer;
+      try {
+        await Promise.race([op, new Promise(function (_, reject) { timer = setTimeout(function () { reject(new Error("Not connected: the node stopped acknowledging Bluetooth writes.")); }, 5000); })]);
+      } catch (e) {
+        if (/stopped acknowledging/.test(e.message)) { logLine("!", e.message); try { self.device.gatt.disconnect(); } catch (x) { /* already gone */ } }
+        throw e;
+      } finally { clearTimeout(timer); }
       if (o.chunkDelay > 0) { await sleep(o.chunkDelay); }
     }
   };
