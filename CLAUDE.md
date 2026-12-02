@@ -213,4 +213,6 @@ Start (set up / check an existing node / practice with the fake node / Advanced;
 - `fixtures/observed-node-behavior.md`: real console transcripts from the bench.
 - `fixtures/payload-vectors.json`: payload test vectors.
 - `docs/bench-checklist.md`: the final bench session (2026-12-02): steps, what to expect, a results section.
-- `docs/video-shot-list.md`: the demo video plan (guided, Advanced, optional real-node clip) with suggested narration.
+- `docs/video-script.md`: the demo video script (about 9 min: guided, Advanced, optional real-node clip), word for word, checked against a run of the practice flow.
+- `docs/recording-checklist.md`: recording day setup, order of takes, what to keep out of shot, editing steps.
+- `docs/video-shot-list.md`: the earlier shot list, replaced by the script.

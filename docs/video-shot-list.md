@@ -1,3 +1,5 @@
+**Replaced by `docs/video-script.md` (full narration) and `docs/recording-checklist.md` (2026-12-02).** Kept for reference. Note: the practice node finishes each step in seconds, so the cuts below for waits are not needed.
+
 # Demo video shot list
 
 Target: about 8–10 minutes. Part 1 is the guided flow for field techs (about 6 min). Part 2 is the Advanced tab for lab staff (about 3 min). Part 3 is an optional real-node clip (about 1 min).
