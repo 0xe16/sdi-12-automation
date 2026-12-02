@@ -190,6 +190,9 @@
     if ($("gConsole").open) { g.scrollTop = g.scrollHeight; }
   };
   $("clearLog").addEventListener("click", function () { $("gLog").textContent = ""; });
+  // Advanced, wide screens: the connection status is shortened to fit one line, so its full text is also its tooltip.
+  new MutationObserver(function () { $("status").title = $("status").textContent; }).observe($("status"), { childList: true, characterData: true, subtree: true });
+  $("status").title = $("status").textContent;
   B.onDisconnect = function () {
     updatePill();
     if (st.expectDrop) { st.expectDrop(); return; }   // the Test step expects the drop a button press causes
@@ -703,8 +706,7 @@
       $("gBarFill").style.width = pct + "%";
       $("gBar").setAttribute("aria-label", "Data size " + gen.budget.bytes + " of " + gen.budget.limit + " bytes");
       $("gBarText").textContent = gen.budget.bytes + " of " + gen.budget.limit + " bytes per reading, " + gen.budget.slotsUsed + " of " + gen.budget.slotLimit + " setting slots.";
-      var warns = gen.warnings.map(function (w) {
-        if (/55 bytes/.test(w)) { return "Each reading is " + gen.budget.bytes + " bytes. The node only keeps the first 55 bytes in its own memory, so the Test step can't check the whole reading; check it in The Things Stack instead."; }
+      var warns = gen.warnings.filter(function (w) { return !/55 bytes/.test(w); }).map(function (w) {   // the 55-byte note was taken off Review (2026-12-02); the Test step still says when it checks only part
         if (/not bench-verified/.test(w)) { return w.replace(/^Address (\d+): /, "Sensor $1: ").replace("is not bench-verified.", "hasn't been tested by the lab yet."); }
         return w;
       });

@@ -301,7 +301,7 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     assert.ok(await page.isDisabled("#gReviewNext"));
     await page.click("#gReviewErrors button");
     assert.ok(await page.isEnabled("#gReviewNext"));
-    assert.ok(/55 bytes/.test(await txt("#gReviewWarn")));
+    assert.ok(!/55 bytes/.test(await txt("#gReviewWarn")), "the 55-byte note is not on Review (taken off 2026-12-02)");
   });
 
   await check("the Advanced tab still passes basic v3 use (push + verify) inside the guided page", async function () {
@@ -398,10 +398,15 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     assert.strictEqual(await page.evaluate(function () { return getComputedStyle(document.getElementById("grid")).gridTemplateColumns.split(" ").length; }), 3);
   });
 
-  await check("Advanced restyle (1280 px laptop): three panels, sensor rows on three lines: Set stays beside its address, serials fit", async function () {
+  await check("Advanced restyle (1280 px laptop): three panels, sensor rows on two lines: Set stays beside its address, serials fit", async function () {
     await advancedWithContent(1280);
     assert.deepStrictEqual(await layoutProblems(), []);
     assert.strictEqual(await page.evaluate(function () { return getComputedStyle(document.getElementById("grid")).gridTemplateColumns.split(" ").length; }), 3);
+    var lines = await page.evaluate(function () {
+      var tops = {}; document.querySelectorAll("#sensorRows tr:first-child td > *").forEach(function (e) { tops[Math.round(e.getBoundingClientRect().top / 10)] = 1; });
+      return Object.keys(tops).length;
+    });
+    assert.strictEqual(lines, 2, "each sensor row is two lines");
     var r = await page.evaluate(function () {
       var tr = document.querySelector("#sensorRows tr"), sel = tr.querySelector(".rowAct select"), set = tr.querySelector(".rowAct button"), ser = tr.querySelector("input[placeholder=serial]");
       return { sameLine: Math.abs(sel.getBoundingClientRect().top - set.getBoundingClientRect().top) < 2, serialFits: ser.scrollWidth <= ser.clientWidth };
@@ -433,6 +438,16 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
       assert.strictEqual(r.jump, "none");
       // Short screens (< 900 px tall) use 36 px controls in the fitted layout; taller ones keep 44 px.
       assert.deepStrictEqual(await layoutProblems(sz[1] < 900 ? 36 : 44), []);
+      // More room (2026-12-02): slim one-row header, one-line connection bar, Push + verify pinned in view, status tooltip.
+      var room = await page.evaluate(function () {
+        var push = document.getElementById("btnPush").getBoundingClientRect(), cfg = document.getElementById("secCfg").getBoundingClientRect();
+        return { gridTop: document.getElementById("grid").getBoundingClientRect().top, pushVisible: push.top >= cfg.top && push.bottom <= cfg.bottom + 1,
+                 cfgScrolls: document.getElementById("secCfg").scrollHeight > document.getElementById("secCfg").clientHeight,
+                 title: document.getElementById("status").title };
+      });
+      assert.ok(room.gridTop <= 135, sz.join("x") + ": panels start at " + room.gridTop + " px");
+      assert.ok(room.pushVisible, sz.join("x") + ": Push + verify is in view without scrolling the Config panel");
+      assert.ok(/FW v1\.3\.2/.test(room.title), "the shortened status keeps its full text as a tooltip");
       var small = await page.evaluate(function () { return Math.round(document.getElementById("btnVerify").getBoundingClientRect().height); });
       assert.strictEqual(small, sz[1] < 900 ? 36 : 44, sz.join("x") + " button height");
     }
