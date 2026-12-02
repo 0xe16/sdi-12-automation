@@ -637,18 +637,35 @@ AtClient.prototype.command = function (cmd, timeoutMs) {
   return p;
 };
 
-AtClient.prototype._run = function (cmd, timeoutMs, isRetry) {
+// Bench 2026-12-02: while the node sends its own uplink (radio lines such as "TX on freq ...") a reply can be ~10 s
+// late, so each radio line restarts the wait. AT_BUSY_ERROR (node busy sending) means the command was not run:
+// wait 3 s and send it again, for up to ~30 s.
+var BUSY_RETRY_MS = 3000, BUSY_RETRIES = 10;
+AtClient.prototype._run = function (cmd, timeoutMs, isRetry, busyTry) {
   var self = this;
+  busyTry = busyTry || 0;
   return new Promise(function (resolve, reject) {
     var raw = [];
-    var timer = setTimeout(function () {
+    var onTimeout = function () {
       self.collector = null;
       reject(new Error("Timed out waiting for reply to " + cmd));
-    }, timeoutMs);
+    };
+    var timer = setTimeout(onTimeout, timeoutMs);
     self.cancel = function (err) { clearTimeout(timer); self.collector = null; reject(err); };
 
     self.collector = function (line) {
       raw.push(line);
+      if (isRadioNoise(line)) { clearTimeout(timer); timer = setTimeout(onTimeout, timeoutMs); return; }
+      if (/^AT_BUSY_ERROR/i.test(line) && busyTry < BUSY_RETRIES) {
+        clearTimeout(timer);
+        self.collector = null;
+        self.log("i", "The node is busy (sending a reading). Trying " + cmd + " again in " + BUSY_RETRY_MS / 1000 + " s.");
+        setTimeout(function () {
+          if (self.closed) { reject(new Error("Not connected: the connection was closed.")); return; }
+          self._run(cmd, timeoutMs, isRetry, busyTry + 1).then(resolve, reject);
+        }, BUSY_RETRY_MS);
+        return;
+      }
       if (/incorrect password/i.test(line)) {
         clearTimeout(timer);
         self.collector = null;

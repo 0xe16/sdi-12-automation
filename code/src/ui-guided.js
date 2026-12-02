@@ -161,7 +161,7 @@
       // no re-read). Check node keeps its results and offers Check again.
       if (step === "sensors") { renderSensorList(); }
       if (step === "review") { reviewRefresh(false); }
-      if (step === "check" && st.found) { renderCheckResult(); }
+      if (step === "check") { if (st.found) { renderCheckResult(); } else { ENTER.check(); } }   // a check that never finished runs again
       if (step === "connect" && ENTER.connect) { ENTER.connect(); }
     } else if (ENTER[step]) { ENTER[step](); }
     st.visited[step] = true;
@@ -293,7 +293,7 @@
     var keep = $("gConnectKeep");
     if (keep) { keep.remove(); }
     if (B.client && (B.transport instanceof FakeNode) === p) {
-      keep = el("button", { "class": "g-btn", id: "gConnectKeep", type: "button" }, "Continue with this node");
+      keep = el("button", { "class": "g-btn", id: "gConnectKeep", type: "button" }, "Continue with connected node");
       keep.addEventListener("click", function () { show("check", { back: true }); });
       $("gConnect").parentNode.insertBefore(keep, $("gConnect"));
       $("gConnect").classList.add("sec"); $("gConnect").textContent = "Connect to a different node";
@@ -323,6 +323,7 @@
       if (!r.ok) { throw new Error("Not connected"); }
       $("gNodeId").value = $("nodeId").value;
       st.lastTraffic = Date.now();
+      hideLink();   // a banner left from an earlier drop no longer applies
       return r;
   }
   function doConnect() {
@@ -369,7 +370,15 @@
       st.unknown = st.found.filter(function (r) { return !r.catalogModel && r.mode && r.address >= 1; });
       $("gCheckNow").textContent = "";
       renderCheckResult();
-    }, function () { ENTER.check(); });   // a drop mid-check: after Reconnect, check again
+    }, function () { ENTER.check(); }).then(function () {   // a drop mid-check: after Reconnect, check again
+      // The check stopped with an error (e.g. no reply): offer Check again right here.
+      if (st.found === null && st.step === "check" && !$("gCheckBtns").children.length) {
+        var again = el("button", { "class": "g-btn", id: "gCheckAgain" }, "Check again");
+        again.addEventListener("click", function () { ENTER.check(); });
+        $("gCheckBtns").appendChild(again);
+        $("gCheckNow").textContent = "";
+      }
+    });
   };
   function sensorLine(r) {
     if (r.address === 0) { return "Number 0: a new sensor that hasn't been given a number yet (" + (r.catalogModel ? CATALOG[r.catalogModel].label : r.id.vendor + " " + r.id.model) + ", serial " + r.id.serial + "). Give it one with Find sensor in the next step."; }

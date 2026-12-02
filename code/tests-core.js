@@ -725,14 +725,29 @@ test("parseStoredRecords reads the 2026-12-01 bench output: dates without leadin
   });
 });
 
-test("AT_BUSY_ERROR ends a command at once (bench: the node answers it while sending a reading)", async function () {
-  var node = new core.FakeNode({ latency: 1, busyAfterPress: 5000 });
-  var client = new core.AtClient(node, { timeoutMs: 3000 });
+test("AT_BUSY_ERROR: the command is sent again until the node is free (bench: it answers that while sending a reading)", async function () {
+  var node = new core.FakeNode({ latency: 1, busyAfterPress: 4000 });
+  var logs = [];
+  var client = new core.AtClient(node, { timeoutMs: 3000, log: function (d, t) { logs.push(d + " " + t); } });
   node.pressButton();
-  var t0 = Date.now(), r = await client.command("AT+PLDTA=10,0");
-  assert.strictEqual(r.ok, false);
-  assert.ok(/AT_BUSY_ERROR/.test(r.raw.join(" ")));
-  assert.ok(Date.now() - t0 < 1000, "not a timeout");
+  var r = await client.command("AT+PLDTA=10,0");
+  assert.strictEqual(r.ok, true);
+  assert.ok(logs.some(function (l) { return /node is busy/.test(l); }), "busy noted in the log");
+  assert.ok(core.parseStoredRecords(r.raw.join("\n")).length >= 1);
+});
+
+test("radio lines while a command waits restart its timeout (bench: a reply ~10 s late during the node's own uplink)", async function () {
+  var lines = [];
+  var t = { onLine: null, write: function (txt) {
+    var self = this;
+    [[600, "***** UpLinkCounter= 29 *****"], [1200, "TX on freq 904.700 MHz at DR 3"], [1800, "0"], [1810, ""], [1820, "OK"]].forEach(function (p) {
+      setTimeout(function () { self.onLine(p[1]); }, p[0]);
+    });
+    return Promise.resolve();
+  } };
+  var client = new core.AtClient(t, { timeoutMs: 1000 });
+  var r = await client.command("AT+DATAUP=?");
+  assert.strictEqual(r.reply, "0");
 });
 
 test("the fake node prints stored records like the real one (dates without zeros, a break every 256 characters)", async function () {

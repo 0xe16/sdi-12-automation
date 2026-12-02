@@ -473,6 +473,8 @@
   async function reconnectSame() {
     if (!lastBle) { throw new Error("No node to reconnect to: use Connect."); }
     var result = { ok: false, error: null, pin: null, fw: null };
+    // Already connected (e.g. Reconnect pressed on a banner left over from an earlier drop): nothing to do.
+    if (client && transport && transport.device && transport.device.gatt.connected) { result.ok = true; return result; }
     busy = true; updateButtons();
     try {
       await lastBle.reconnect();
@@ -501,6 +503,7 @@
       client = new AtClient(transport, Object.assign(opts(), { log: logLine }));
       busKnown = {}; scanRes = []; renderScanBox();
       await transport.connect();
+      if (ble) { lastBle = transport; }   // Reconnect goes to this node (never to a node chosen earlier)
       if (ble && transport.device && transport.device.name && !$("nodeId").value.trim()) { $("nodeId").value = transport.device.name; }
       var base = ble ? "Connected (BLE)." : "Connected (fake node).";
       logLine("i", base); setStatus(base); fwText = "";

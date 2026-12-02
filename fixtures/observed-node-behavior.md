@@ -227,3 +227,11 @@ Findings:
 - The dump breaks about every 256 characters wherever that falls, even inside a hex byte (`19 0` / `e 22 ...`). Record lines end with a space.
 - After the press the node reads its sensors and sends for about 15 s (uplink at +9 s, RX windows end at +15 s). Meanwhile the PIN gets no answer and commands get `AT_BUSY_ERROR` (which has no OK, so it used to look like a timeout).
 - The new record (time stamp +11 s after the press) was in the next dump at +56 s.
+
+### Bench session 2026-12-01 evening (second run; 2 Solyx at 2 and 3)
+- **A reply ~10 s late during the node's own uplink:** `AT+DATAUP=?` sent at 18:53:14, then `***** UpLinkCounter= 29 *****`, `TX on freq ...`, and the reply `0` / `OK` only at 18:53:24, which the 10 s timeout had just given up on. Radio lines now restart the wait.
+- **The PIN seems to last about 5 minutes from unlocking, whatever the traffic:** `Correct Password` at 19:13:45; the PIN answered `AT_ERROR` (still unlocked) at 19:15:21, 19:17:08 and 19:18:24; then `AT+VER=?` got `Incorrect Password` at 19:18:46 (5 min 1 s after the unlock), with keep-alives every ~22 s in between. Locked again at 19:13:45 after a ~9 min gap. The automatic resend handled it.
+- **Button press to stored record: 13 s, three times** (press 19:04:10 → record 00:04:23 UTC; 19:16:49 → 00:17:02; 19:18:07 → 00:18:20). Reconnecting 15 s after the press found the record at once each time.
+- **Connecting 2 s after a button press failed** ("Bluetooth device chosen", then "Bluetooth connection closed" and "GATT Server is disconnected"); reconnecting a few seconds later worked. Connect now retries up to 3 times, 3 s apart.
+- **Every line twice** after Reconnect was pressed while already connected (on a banner left from an earlier drop): an older Bluetooth session was still listening. Fixed: one listener at a time, Reconnect does nothing when connected, and a new connection clears the banner.
+- Another unexplained drop: a keep-alive `AT+VER=?` at 19:01:07 was never acknowledged (link dropped 6 s later).
