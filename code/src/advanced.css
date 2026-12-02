@@ -178,7 +178,9 @@
     border: 1px solid var(--g-line); border-radius: 10px; padding: 8px 12px; box-shadow: 0 4px 16px #0003; flex-wrap: wrap; width: max-content; max-width: 70vw; }
   /* C. Read + diff / Push + verify / Verify stay pinned to the bottom edge of the Config panel while it scrolls. */
   #advanced #secCfg > .row:has(#btnPush) { position: sticky; bottom: -10px; z-index: 5; background: var(--g-card);
-    margin: 6px -12px 0; padding: 8px 12px 10px; border-top: 1px solid var(--g-line); flex-wrap: nowrap; }
+    margin: 6px -12px 0; padding: 8px 12px 10px; border-top: 1px solid var(--g-line); flex-wrap: wrap; column-gap: 6px; }
+  #advanced #secCfg > .row:has(#btnPush) > * { white-space: nowrap; }
+  #advanced #secCfg > .row:has(#btnPush) button { padding: 0 10px; }
   /* D. Sensor rows on two lines: number, model, read mode, remove / serial, ttt over values (small), move to + Set. */
   #advanced #sensorRows tr { grid-template-columns: 3em minmax(0,1fr) 4.4em auto auto;
     grid-template-areas: "addr model model read rm" "addr serial ttt act act"; }
