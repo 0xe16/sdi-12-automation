@@ -444,6 +444,7 @@
     d.id = id; d.savedAt = new Date().toISOString(); d.nodeName = $("nodeName").value.trim(); d.site = $("site").value.trim(); if (force) { d.forced = gen.errors.slice(); }
     download(((d.nodeName || "sdi12-config").replace(/[^A-Za-z0-9_.-]+/g, "_")) + "-" + id + ".json", JSON.stringify(d, null, 2), "application/json");
     if (force) { logLine("!", "Force-saved config " + id + " despite: " + gen.errors.join(" | ")); }
+    else { logLine("i", "Saved setup file (config " + id + ", " + profile.sensors.length + " sensors)."); }
   });
   $("loadProfileBtn").addEventListener("click", function () { $("loadProfile").click(); });
   $("loadProfile").addEventListener("change", function () {
