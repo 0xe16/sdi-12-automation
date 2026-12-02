@@ -786,7 +786,7 @@
   // over and the check carries on after it.
   ENTER.test = function () {
     st.tested = false; st.expectDrop = null; st.testBefore = undefined;
-    box("gTestResult"); $("gTestManual").hidden = true;
+    box("gTestResult");
     $("gTestPressed").hidden = false;
     if (st.practice) {
       $("gTestLead").textContent = "On a real node you would press its button now. Here, press the button below to make the practice node take a reading.";
@@ -796,8 +796,6 @@
       $("gTestPressed").hidden = true;
       armTest();   // notes the last stored reading first, so the new one can be told apart
     }
-    var b = B.gen ? B.gen.budget.bytes : 0;
-    $("gTestBytesLabel").textContent = "It is " + b + " bytes long";
   };
   // Bench 2026-12-01: for about 15 s after the press the node is reading its sensors and sending; it answers
   // AT_BUSY_ERROR (or nothing). That returns {busy: true} so the caller just tries again.
@@ -911,7 +909,6 @@
     if (ok) { parts.unshift(el("strong", null, "The test reading looks right: " + rec.len + " bytes. Check that the values below make sense.")); }
     parts.push(table);
     box("gTestResult", ok ? "ok" : "warn", parts);
-    $("gTestManual").hidden = false;
     st.tested = true; stepButtons();
     $("gTestPressed").hidden = false;
     $("gTestPressed").textContent = st.practice ? "Press it again" : "Test again";
