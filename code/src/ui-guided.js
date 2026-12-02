@@ -419,7 +419,7 @@
     st.found.forEach(function (r) { ul.appendChild(el("li", null, sensorLine(r))); });
     var parts = [el("strong", null, st.found.length ? st.found.length + " sensor" + (st.found.length === 1 ? "" : "s") + " found" : "No sensors found yet.")];
     if (st.found.length) { parts.push(ul); }
-    parts.push(st.oldSlots ? "The node still has " + st.oldSlots + " setting slot" + (st.oldSlots === 1 ? "" : "s") + " from an earlier setup. They will be cleared when you send the new setup." : "The node has no settings from an earlier setup.");
+    parts.push(st.oldSlots ? "The node already has a setup (" + st.oldSlots + " of 15 setting slots in use). Sending a new setup replaces it." : "The node has no setup stored yet.");
     var d = el("div", { "class": "g-msg ok" }); parts.forEach(function (p) { d.appendChild(typeof p === "string" ? el("p", null, p) : p); });
     out.appendChild(d);
     // Numbers 1-9 are checked by default; number 0 (new, unnumbered sensors) only when asked.
