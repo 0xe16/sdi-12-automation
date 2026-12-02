@@ -543,6 +543,61 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     await textMatches("#gTestResult", "The test reading looks right", 60000);
   });
 
+  await check("bench 2026-12-02: after connecting again through the list and reconnecting, every line arrives once (no second listener)", async function () {
+    await bleToSensors({ sameDevice: true });
+    await page.evaluate(function () { window.__ble.drop(); });
+    await textMatches("#gLink", "Reconnect");
+    await page.click("#gReconnectPick");   // the Bluetooth list: a new session on the same device object
+    await until(function () { return document.getElementById("gLink").hidden; }, null, 30000);
+    await page.evaluate(function () { window.__ble.drop(); });
+    await textMatches("#gLink", "Reconnect");
+    var closes = (await txt("#gLog")).split("Bluetooth connection closed.").length - 1;
+    assert.strictEqual(closes, 2, "each drop logged once");
+    await page.click("#gReconnect");       // no list
+    await until(function () { return document.getElementById("gLink").hidden; }, null, 30000);
+    var before = (await txt("#gLog")).length;
+    await page.evaluate(function () { return window.__sdi12.client.command("AT+VER=?"); });
+    var after = (await txt("#gLog")).slice(before);
+    assert.strictEqual(after.split("< US915").length - 1, 1, after);
+  });
+
+  await check("bench 2026-12-02: Reconnect pressed while already connected does nothing (no second listener)", async function () {
+    await bleToSensors({ sameDevice: true });
+    await page.evaluate(function () { window.__ble.drop(); });
+    await textMatches("#gLink", "Reconnect");
+    await page.click("#gReconnect");
+    await until(function () { return document.getElementById("gLink").hidden; }, null, 30000);
+    var r = await page.evaluate(function () { return window.__sdi12.reconnect().then(function (x) { return x.ok; }); });   // as a stale banner's button would
+    assert.strictEqual(r, true);
+    var before = (await txt("#gLog")).length;
+    await page.evaluate(function () { return window.__sdi12.client.command("AT+VER=?"); });
+    var after = (await txt("#gLog")).slice(before);
+    assert.strictEqual(after.split("< US915").length - 1, 1, after);
+    assert.ok(!/Reconnecting to/.test(after));
+  });
+
+  await check("bench 2026-12-02: Connect right after a button press retries when the node's Bluetooth is still restarting", async function () {
+    await bleToSensors({ failConnects: 1 });
+    assert.ok(/trying again in 3 s/.test(await txt("#gLog")));
+  });
+
+  await check("bench 2026-12-02: a check that stopped with an error offers Check again, and Back then Continue runs it again", async function () {
+    await fresh({ ble: true });
+    await page.evaluate(function () { window.__bleOpts = { muteOn: "AT+12VT=?" }; });   // that command gets no reply
+    await page.click("#gStartSetup");
+    await page.fill("#gPin", "123456");
+    await page.click("#gConnect");
+    await onStep("check");
+    await textMatches("#gCheckBtns", "Check again", 90000);   // stopped with an error: Check again is offered
+    await page.click("[data-step=check] [data-back]");
+    await onStep("connect");
+    assert.strictEqual((await txt("#gConnectKeep")).trim(), "Continue with connected node");
+    await page.click("#gConnectKeep");
+    await onStep("check");
+    await until(function () { return /Keep these sensors/.test(document.getElementById("gCheckBtns").textContent); }, null, 120000);
+    assert.ok(/Keep these sensors/.test(await txt("#gCheckBtns")), "the check ran again to the end");
+  });
+
   await check("a write the node never acknowledges drops the link with the Reconnect banner (no 'GATT operation already in progress')", async function () {
     await fresh({ ble: true });
     await page.evaluate(function () { window.__bleOpts = { hangOn: "AT+ALLDATAMOD=?" }; });

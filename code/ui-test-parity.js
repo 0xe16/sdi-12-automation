@@ -20,6 +20,7 @@ var BLE_MOCK = function (deveui) {
     requestDevice: async function (req) {
       st.req = JSON.parse(JSON.stringify(req)); st.requests++;
       var o = window.__bleOpts || {};
+      if (o.sameDevice && st.device) { return st.device; }   // Chrome hands back the same device object for the same node
       var node = new FakeNode(Object.assign({ latency: 15 }, o.node || {}));
       st.node = node;
       var enc = new TextEncoder(), dec = new TextDecoder();
@@ -34,7 +35,12 @@ var BLE_MOCK = function (deveui) {
       dev.gatt = {
         connected: false,
         // Reconnecting without the list works only while the node's Bluetooth is on (o.btOff simulates it off).
-        connect: async function () { if (window.__bleOpts && window.__bleOpts.btOff) { throw new Error("Connection Error: Connection attempt failed."); } dev.gatt.connected = true; st.dropped = false; return { getPrimaryService: async function () { return { getCharacteristic: async function () { return ch; } }; } }; },
+        connect: async function () {
+          var lo = window.__bleOpts || {};
+          if (lo.btOff) { throw new Error("Connection Error: Connection attempt failed."); }
+          // failConnects: n: the next n attempts fail, like the node's Bluetooth restarting after a button press
+          if (lo.failConnects > 0) { lo.failConnects--; throw new Error("GATT Server is disconnected. Cannot retrieve services. (Re)connect first with `device.gatt.connect`."); }
+          dev.gatt.connected = true; st.dropped = false; return { getPrimaryService: async function () { return { getCharacteristic: async function () { return ch; } }; } }; },
         disconnect: function () { st.drop(); }
       };
       // The real node's button press while connected: it stores a reading and drops Bluetooth at once.
@@ -45,6 +51,7 @@ var BLE_MOCK = function (deveui) {
         var s = dec.decode(buf);
         var oo = window.__bleOpts || {};
         if (oo.hangOn && (st.sent + s).indexOf(oo.hangOn) >= 0 && !st.hung) { st.hung = true; return new Promise(function () {}); }   // never acknowledged
+        if (oo.muteOn && !st.muted && (st.sent + s).indexOf(oo.muteOn) >= 0) { st.muted = true; st.sent += s; return; }   // swallowed once: no reply, the command times out
         st.inflight++; st.maxInflight = Math.max(st.maxInflight, st.inflight);
         await new Promise(function (r) { setTimeout(r, 2); });   // a real write takes time: overlapping writes would show
         st.inflight--;
