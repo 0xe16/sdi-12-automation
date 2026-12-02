@@ -108,6 +108,15 @@ Start with the sensors on the wire at numbers 1–2, or 1–3, as they are now.
 - Readings over 55 bytes (7 or more Solyx sensors).
 - A non-Solyx sensor through Learn.
 
-## Results (fill in)
-- Time from button press to result (A6): ______ s
-- Anything that didn't match "Expect":
+## Results (run 2026-12-02, 16:02–16:58, from the console log)
+- Time from button press to result (A6): 19–21 s (press to stored record 8–12 s).
+- A1–A6: passed twice. Reconnect after the press worked without the list each time.
+- A8: printable sheet, CSV and decoder exports logged; the setup file was saved (loaded again later).
+- B: Set up another node and a cancelled list left no extra connection attempts; a 12-minute idle link stayed up with keep-alives every ~22 s; a button press outside the Test step was followed by Reconnect with no doubled lines.
+- C: Check a node with the saved file found the same sensors; with sensor 3 unplugged it no longer answered, and came back when plugged in.
+- D: 2→7, M!, Push + verify all 51 match, 19-byte record with sensor 7's values last; moved back, same config ID as the guided push.
+- F24: `PNACKMD=0`, `SYNCMOD=1,0`, and records are still stored.
+- F25: battery 3600–3624 mV.
+- F26: no uplink counted during a full scan (Live data not checked in the log).
+- One unexplained drop 2 s into a C! test at 16:20:41 (see fixtures).
+- Not visible in the log (answer by hand): A9, banners in B10/B11/B13, the differences box text in C15, E21–E23.

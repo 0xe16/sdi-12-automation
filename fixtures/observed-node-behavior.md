@@ -259,3 +259,25 @@ Findings:
   Sensors were on 2 and 3; the scan counted the two timeouts as empty addresses (fixed: reported as "no answer in time"). Cause of the restart not known (battery under load, or a long button press?).
 - An earlier drop at 15:28:15, about 2 s into `AT+CFGDEV=3C!,3,1`: `GATT operation failed for unknown reason`, then the link closed (no console line). Possibly the same kind of restart.
 - **CFGDEV over BLE does not seem to uplink each reply:** `UpLinkCounter` went 79 (15:29:50) → 80 (15:45:08) across ~40 `AT+CFGDEV` commands.
+
+### Final bench run 2026-12-02, 16:02–16:58 (checklist in docs/bench-checklist.md; Solyx 530 at 2, 367 at 3; DevEUI masked as A840410000000000)
+- **Guided flow, twice, start to finish:** push + read-back all match (configs `1c750c87` with 5 s warm-up, `b904f01a` with 4 s). Test reading: press → link drop → automatic reconnect 15 s later without the list → new 19-byte record found:
+  ```
+  16:05:24 > AT+PLDTA=10,0             (baseline, newest record 21:02:40 UTC)
+  16:05:29 i Bluetooth connection closed.
+  16:05:45 i Reconnecting to A840410000000000 (no Bluetooth list)...
+  16:05:47 > (PIN)
+  16:05:47 < AT_ERROR                  (still unlocked)
+  16:05:48 < 0009-0010 2026/12/2 21:05:39 19 0e 1c 01 00 65 00 c3 00 00 00 00 00 6d 00 c1 00 00 00 00
+  ```
+  Decoded: battery 0x0E1C = 3612 mV, version 1, sensor 2: 1.01 / 19.5 °C / EC 0, sensor 3: 1.09 / 19.3 °C / EC 0.
+- **Press to record 8–12 s** (16:05:29→:39, 16:10:14→:22, 16:14:39→:47, 16:41:48→:57, 16:54:37→:49); press to Test-step result 19–21 s.
+- **PIN expiry, every ~5 min from the last `Correct Password`** (16:02:54, 16:08:05, 16:13:05, 16:18:13, 16:23:13, 16:28:25, …), `AT_ERROR` to the PIN in between (doesn't restart the 5 min). Automatic resend worked each time, including mid settings read (`AT+COMMANDC=?`).
+- **Idle link stayed up 12 min** with keep-alives every ~22 s (16:29:59 → 16:41:31); the node's own uplink at 16:40:43 arrived in the middle of a keep-alive reply and was handled.
+- **Reconnect without the list:** six times; one `Connection attempt failed`, the retry 3 s later worked. After a reconnect during a button-press reading the PIN went unanswered for 4 s, the next command got `Incorrect Password`, the PIN was resent and all carried on.
+- **M! sensor in a pushed config works:** sensor moved 2→7, pushed with `AT+COMMAND3=7M!,2,1,1` + `DATACONV3`, read back all 51 match; button press gave `19 0e 10 01 00 6d 00 c0 00 00 00 00 00 65 00 c0 00 00 00 00` (sensor 7 in the last group, 1.01 / 19.2 °C). Moved back 7→2 and re-pushed: config ID `b904f01a` again, same as the guided push.
+- **Check a node with a saved setup file:** an unplugged sensor (3) stopped answering its identify, and came back after it was plugged in.
+- **`AT+PNACKMD=?` → `0`, `AT+SYNCMOD=?` → `1,0`**, yet a record is stored for every uplink.
+- **Battery 3600–3624 mV** in all stored records (0x0E10–0x0E28). Button-press records don't set the top (interrupt) bit.
+- **Uplink counter:** 7 (16:40:43) → 9 (16:54:48) with one button press in between at 16:41:48, across a full scan (0–9) and two re-addresses: debug commands over BLE didn't uplink.
+- **A third drop about 2 s into a C! test** (`AT+CFGDEV=2C!,3,1` at 16:20:39, closed 16:20:41), followed by a stored reading at 16:21:03 and uplink 6. Sensor 2 read 1.23 / EC 17 then (sensor being handled). Possibly a button bump; not known. Check node ran again after Reconnect.
