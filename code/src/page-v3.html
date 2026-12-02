@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SDI-12-LB node setup (v3)</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --text:#1d2330; --muted:#5b6475; --line:#dfe3ea; --accent:#1b5fd1; --accent-text:#fff;
+          --ok:#1d7a46; --ok-bg:#e6f4ec; --warn:#8a5a00; --warn-bg:#fdf1d6; --bad:#a8261d; --bad-bg:#fbe4e1; --code-bg:#f0f2f6; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14171d; --card:#1c2029; --text:#e6e9ef; --muted:#9aa3b5; --line:#2d3340;
+          --accent:#5b92f0; --accent-text:#0e1522; --ok:#6fd09a; --ok-bg:#173225; --warn:#f0c36a; --warn-bg:#3a2f14; --bad:#f08a82; --bad-bg:#3b1d1a; --code-bg:#12151b; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:13px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; }
+  .mono, pre, textarea, td.mono { font:12px/1.45 ui-monospace,Menlo,Consolas,monospace; }
+  [hidden] { display:none !important; }
+  #top { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; padding:8px 12px; background:var(--card); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:5; }
+  #top h1 { font-size:14px; margin:0 8px 0 0; }
+  #grid { display:grid; grid-template-columns: minmax(440px,1.3fr) minmax(380px,1.1fr) minmax(300px,0.9fr); gap:10px; padding:10px; align-items:start; }
+  @media (max-width:1100px) { #grid { grid-template-columns:1fr; } }
+  section { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px; min-width:0; }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); margin:0 0 8px; }
+  h3 { font-size:12px; margin:10px 0 4px; color:var(--muted); }
+  table { width:100%; border-collapse:collapse; }
+  th,td { text-align:left; padding:3px 6px; border-bottom:1px solid var(--line); vertical-align:middle; }
+  th { font-size:11px; text-transform:uppercase; color:var(--muted); font-weight:600; }
+  select,input[type=number],input[type=text],input[type=password] { font:inherit; color:var(--text); background:var(--card); border:1px solid var(--line); border-radius:5px; padding:3px 6px; }
+  button { font:inherit; border:1px solid var(--line); background:var(--card); color:var(--text); border-radius:5px; padding:3px 9px; cursor:pointer; }
+  button:hover:not(:disabled) { border-color:var(--accent); }
+  button.primary { background:var(--accent); color:var(--accent-text); border-color:var(--accent); font-weight:600; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  .row { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; margin:6px 0; }
+  .muted { color:var(--muted); }
+  .badge { border-radius:999px; padding:0 8px; font-size:11px; }
+  .badge.ok { background:var(--ok-bg); color:var(--ok); } .badge.change,.badge.new { background:var(--warn-bg); color:var(--warn); } .badge.stale { background:var(--bad-bg); color:var(--bad); }
+  .msg { border-radius:6px; padding:5px 8px; margin:6px 0; }
+  .msg.ok { background:var(--ok-bg); color:var(--ok); } .msg.warn { background:var(--warn-bg); color:var(--warn); } .msg.bad { background:var(--bad-bg); color:var(--bad); }
+  pre { background:var(--code-bg); border-radius:6px; padding:6px 8px; margin:4px 0; overflow:auto; max-height:260px; white-space:pre-wrap; word-break:break-all; }
+  #log { height:62vh; max-height:none; }
+  textarea { width:100%; height:200px; background:var(--code-bg); color:var(--text); border:0; border-radius:6px; padding:6px 8px; }
+  details > summary { cursor:pointer; color:var(--muted); margin:6px 0; }
+  .num { text-align:right; }
+  section { overflow-x:auto; }
+  #sensorRows select { max-width:130px; }
+  #sensorRows .rowAct select { max-width:90px; }
+  #sensorRows input[type=text] { width:8em; }
+  #scanRows select { max-width:70px; }
+  #top.quick { box-shadow: inset 0 -3px 0 var(--warn); }
+  .cmdBtns button { padding:1px 6px; font-size:12px; }
+  .cmdBtns { display:flex; flex-wrap:wrap; gap:4px; margin:4px 0; }
+  .danger { border-color: var(--bad) !important; color: var(--bad); }
+  td.mono { word-break:break-all; }
+  #learnRows input[type=text] { width:100%; min-width:70px; }
+  #learnRows select { width:auto; padding:2px; }
+  #learnBox table { table-layout:auto; }
+</style>
+</head>
+<body>
+<div id="top">
+  <h1>SDI-12-LB setup <span class="muted" style="font-weight:400">v3</span></h1>
+  <label><input type="radio" name="conn" id="connBle" value="ble"> BLE</label>
+  <label><input type="radio" name="conn" id="connFake" value="fake" checked> Fake</label>
+  <span id="bleOpts"><input type="text" id="namePrefix" placeholder="name prefix" size="12" autocomplete="off" autocapitalize="off" spellcheck="false"></span>
+  <span id="fakeOpts"><label><input type="checkbox" id="fakePin"> PIN</label> <label><input type="checkbox" id="fakeNew"> sensor at 0</label></span>
+  <input type="password" id="pin" placeholder="AT PIN" size="9" autocomplete="off">
+  <button id="connect" class="primary">Connect</button>
+  <button id="unlock" disabled title="Send the PIN, then read the firmware">Unlock</button>
+  <button id="disconnect" disabled>Disconnect</button>
+  <label><input type="checkbox" id="autoScan"> scan bus on connect</label>
+  <label title="Fewer checks: scan identifies only (no C!/M! test), address changes trust the sensor's reply (no re-identify at the new address, no old-address check; the new address is still checked to be free unless a scan already found it empty), push skips the read-back."><input type="checkbox" id="quickMode"> quick mode</label>
+  <span id="status" class="muted">Not connected.</span>
+  <details style="margin-left:auto"><summary>Timing</summary>
+    <div class="row">
+      <label>cmd ms <input type="number" id="timeoutMs" value="3000" style="width:70px"></label>
+      <label>identify ms <input type="number" id="idTimeoutMs" value="10000" style="width:80px"></label>
+      <label>sensor ms <input type="number" id="sensorTimeoutMs" value="20000" style="width:80px"></label>
+      <label>eol <select id="eol"><option value="&#13;&#10;" selected>CRLF</option><option value="&#10;">LF</option><option value="&#13;">CR</option></select></label>
+      <label>PIN fmt <input type="text" id="pinFormat" value="{pin}" size="8"></label>
+      <label>chunk <input type="number" id="chunk" value="20" style="width:55px"></label>
+      <label>delay ms <input type="number" id="chunkDelay" value="30" style="width:55px"></label>
+    </div>
+  </details>
+</div>
+<div id="fwMsg" style="padding:0 10px"></div>
+
+<div id="grid">
+  <!-- SENSORS -->
+  <section id="secBus">
+    <h2>1. Sensors: wire, address, repeat</h2>
+    <div class="muted">Wire ONE new sensor (factory address 0), press Address new sensor. Repeat per sensor, then configure.</div>
+    <div class="row">
+      <button id="btnNext" class="primary" disabled>Address new sensor</button>
+      <label>to <select id="nextAddr"></select></label>
+      <label title="Run a start+read after addressing. Off: catalog-verified models are added without it."><input type="checkbox" id="testRead"> test read</label>
+      <span class="muted" id="scanWhy"></span>
+    </div>
+    <div class="row">
+      <button id="btnScan" disabled>Scan bus</button>
+      <label>addresses <input type="text" id="probeList" value="0-9" size="6"></label>
+    </div>
+    <progress id="scanProg" value="0" max="1" hidden style="width:100%"></progress>
+    <div id="scanMsg"></div>
+    <div id="scanBox" hidden>
+      <table>
+        <thead><tr><th>Found</th><th>Sensor</th><th>Read</th><th class="num">ttt</th><th class="num">n</th><th>Set address</th><th></th></tr></thead>
+        <tbody id="scanRows"></tbody>
+      </table>
+      <div class="row"><button id="useScan" class="primary" disabled>Add to table</button><button id="dismissScan">Dismiss</button></div>
+    </div>
+    <div id="learnBox" hidden style="border:1px solid var(--accent);border-radius:6px;padding:8px;margin:6px 0">
+      <h3 style="margin-top:0"><span id="learnMode">Learn new model</span>: <span id="learnTitle" class="mono"></span></h3>
+      <div class="mono muted" id="learnRaw"></div>
+      <div class="row">
+        <label>label <input type="text" id="learnLabel" size="18"></label>
+        <label>key <input type="text" id="learnKey" size="10" class="mono"></label>
+        <label title="Output names become prefix_address_field when the node has more than one sensor">prefix <input type="text" id="learnPrefix" size="10" class="mono"></label>
+        <label title="Model text in the sensor's aI! reply (characters 12-17), used to recognize the sensor">ID model <input type="text" id="learnIdModel" size="7" class="mono"></label>
+        <label title="Seconds until data is ready (from the C!/M! start reply)">ttt <input type="number" id="learnTtt" min="0" style="width:50px"></label>
+      </div>
+      <table>
+        <thead><tr><th>#</th><th>Reading</th><th>Field name</th><th>B</th><th>±</th><th>Div</th><th>Decoded</th><th></th></tr></thead>
+        <tbody id="learnRows"></tbody>
+      </table>
+      <div class="row"><button id="learnAddField">Add field</button><button id="learnAddPad" title="Bytes the node sends but the formatter skips">Add padding</button></div>
+      <div id="learnMsg"></div>
+      <div class="row">
+        <button id="learnSave" class="primary">Save model + add sensor</button>
+        <button id="learnForce" class="danger" hidden>Force save</button>
+        <button id="learnAgain">Take another reading</button>
+        <button id="learnCancel">Cancel</button>
+      </div>
+    </div>
+    <table>
+      <thead><tr><th>Addr</th><th>Model</th><th>Serial</th><th>Read</th><th class="num">ttt</th><th class="num">n</th><th>Re-address</th><th></th></tr></thead>
+      <tbody id="sensorRows"></tbody>
+    </table>
+    <div class="muted" id="emptyNote">No sensors yet.</div>
+    <div class="row"><button id="addSensor" title="Add a sensor by hand, without discovering it">Add sensor by hand</button></div>
+  </section>
+
+  <!-- CONFIG -->
+  <section id="secCfg">
+    <h2>2. Config</h2>
+    <div class="row">
+      <label>interval min <input type="number" id="tdcMin" value="20" min="1" style="width:60px"></label>
+      <label>12 V warm-up ms <input type="number" id="warmup" value="5000" min="0" step="100" style="width:75px"></label>
+      <button id="saveProfile">Save file</button><button id="loadProfileBtn">Load file</button>
+      <input type="file" id="loadProfile" accept="application/json,.json" hidden>
+    </div>
+    <div class="row">
+      <label>node name <input type="text" id="nodeName" size="14" placeholder="e.g. Creek-03"></label>
+      <label>DevEUI <input type="text" id="nodeId" size="17" class="mono" placeholder="filled on connect"></label>
+      <label>site <input type="text" id="site" size="12"></label>
+      <button id="exportCsv">Export CSV</button><button id="exportSheet">Printable sheet</button><button id="exportFormatter">Node formatter .js</button>
+    </div>
+    <details id="modelsBox"><summary>Sensor models (<span id="modelCount">0</span>)</summary>
+      <table><thead><tr><th>Key</th><th>Model</th><th>DATACONV</th><th>Fields</th><th></th></tr></thead><tbody id="modelRows"></tbody></table>
+      <div class="row"><button id="newModel">New model (by hand)</button></div>
+    </details>
+    <div id="genErrors"></div>
+    <div id="genBody">
+      <div id="chips" class="muted"></div>
+      <div id="genWarnings"></div>
+      <pre id="cmdList"></pre>
+      <div class="row"><button id="copyCmds">Copy commands</button><span class="muted">sample uplink:</span><span class="mono" id="sampleHex" style="word-break:break-all"></span></div>
+      <details><summary>Things Stack formatter (master + <span id="fmtChanges">0</span> changes)</summary>
+        <ul id="fmtChangeList" class="muted" style="margin:4px 0 4px 16px;padding:0"></ul>
+        <textarea id="formatterText" readonly spellcheck="false"></textarea>
+        <div class="row"><button id="copyFormatter">Copy</button><button id="downloadFormatter">Download .js</button></div>
+      </details>
+    </div>
+    <div class="row">
+      <button id="btnRead" disabled>Read + diff</button>
+      <button id="btnPush" class="primary" disabled>Push + verify</button>
+      <button id="btnVerify" disabled>Verify</button>
+      <label><input type="checkbox" id="showAll"> all rows</label>
+    </div>
+    <progress id="prog" value="0" max="1" hidden style="width:100%"></progress>
+    <div id="cfgMsg"></div>
+    <div id="diffWrap" hidden>
+      <div class="muted" id="diffCounts"></div>
+      <table><thead><tr><th>Setting</th><th>Node</th><th>Generated</th><th></th></tr></thead><tbody id="diffRows"></tbody></table>
+    </div>
+  </section>
+
+  <!-- CONSOLE -->
+  <section id="secConsole">
+    <h2>3. Console</h2>
+    <div class="row">
+      <input type="text" id="consoleInput" class="mono" style="flex:1;min-width:160px" placeholder="AT+..." autocomplete="off" autocapitalize="off" spellcheck="false" disabled>
+      <input type="number" id="consoleTimeout" min="1" placeholder="s" style="width:52px" title="Timeout in seconds (blank = automatic)">
+      <button id="consoleSend" class="primary" disabled>Send</button>
+    </div>
+    <div class="row" style="margin:2px 0">
+      <label>addr <select id="cmdAddr"><option>0</option><option selected>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option></select></label>
+      <span class="muted">click = send, shift+click = put in the box to edit</span>
+    </div>
+    <div class="cmdBtns" id="cmdBtns"></div>
+    <div class="cmdBtns" id="cmdCustom"></div>
+    <pre id="log"></pre>
+    <div class="row"><button id="clearLog">Clear</button><button id="copyLog">Copy</button><button id="cmdSaveCustom" title="Save the text in the command box as a button">Save box as button</button></div>
+  </section>
+</div>
+
+<script type="text/plain" id="formatterTpl">/*FORMATTER*/</script>
+<script>
+/*CORE*/
+</script>
+<script>
+/*UI*/
+</script>
+</body>
+</html>

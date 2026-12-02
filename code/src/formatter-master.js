@@ -8,16 +8,13 @@
  *
  * CONFIGURATION:
  * Edit SENSOR_CONFIG below to match the sensors connected to your Dragino node.
- * Each index corresponds to SDI-12 address 1–6. Use:
+ * Each index corresponds to SDI-12 address 1–9. Use:
  * 0 = Empty slot (no sensor)
  * 1 = HYDROS 21  → depth_mm (int16), temperature_C (int16/10), conductivity_uS_cm (uint32)
  * 2 = TEROS 12   → VWC_m3_m3 (uint16/1000), temperature_C (int16/10), bulk_EC_uS_cm (uint32)
  * 3 = TEROS 21   → matric_potential_kPa (int32/10), temperature_C (int16/10)
  * 4 = SOLYX 14   → dielectric_permittivity (uint16/100), temperature_C (int16/10), bulk_EC_uS_cm (uint16), VWC_m3_m3 (uint16/1000) [8 bytes]
  * 5 = SOLYX 14   → (Compact 6-byte) VWC_m3_m3 (uint16/1000), temperature_C (int16/10), bulk_EC_uS_cm (uint16)
- * 6 = SOLYX 14   → (3 values + 2 padding bytes) dielectric_permittivity (uint16/100), temperature_C (int16/10), bulk_EC_uS_cm (uint16) [8 bytes]
- *                  Use this when the node is configured AT+DATACONVx=1,2+2,2+3,2+4,2 but the sensor
- *                  returns only three numbers, so the fourth 2-byte slot is always zero padding.
  *
  * OUTPUT FIELD NAMING:
  * - If only ONE sensor is active, output fields are named without a prefix,
@@ -28,11 +25,10 @@
  */
 
 // --- CONFIGURE YOUR SENSOR SETUP HERE ---
-// Define the sensor type for each SDI-12 address (1 through 6).
-// 0 = Empty, 1 = HYDROS 21, 2 = TEROS 12, 3 = TEROS 21, 4 = SOLYX 14 (8-byte), 5 = SOLYX 14 (6-byte compact),
-// 6 = SOLYX 14 (3 values + padding)
-//    SDI-12 Address 1  2  3  4  5  6 ...
-var SENSOR_CONFIG = [6, 6, 6, 0, 0, 0];
+// Define the sensor type for each SDI-12 address (1 through 9).
+// 0 = Empty, 1 = HYDROS 21, 2 = TEROS 12, 3 = TEROS 21, 4 = SOLYX 14 (8-byte), 5 = SOLYX 14 (6-byte compact)
+//    SDI-12 Address 1  2  3  4  5  6  7  8  9
+var SENSOR_CONFIG = [4, 4, 4, 0, 0, 0, 0, 0, 0];
 
 // --- CONFIGURE YOUR PAYLOAD MODE ---
 // "MULTIPLEXED" =  AT+DATAUP=0 // One long payload with all sensors combined sequentially
@@ -197,7 +193,7 @@ function parseSensorData(dataBytes) {
 
 // --- KEEP YOUR EXISTING HELPER FUNCTIONS BELOW ---
 function getSensorPayloadLength(sensorType) {
-    if (sensorType === 1 || sensorType === 4 || sensorType === 6) return 8;
+    if (sensorType === 1 || sensorType === 4) return 8;
     if (sensorType === 2 || sensorType === 3 || sensorType === 5) return 6;
     return 0;
 }
@@ -247,17 +243,6 @@ function parseSpecificSensor(sensorType, sdiAddress, ptr, dataBytes, result, mul
         result[s14c_pfx + "VWC_m3_m3"] = s14c_vwc / 1000;
         result[s14c_pfx + "temperature_C"] = s14c_temp / 10;
         result[s14c_pfx + "bulk_EC_uS_cm"] = s14c_ec;
-    }
-    else if (sensorType === 6 && ptr + 8 <= dataBytes.length) {
-        // Same layout as type 4, but the fourth 2-byte slot is padding (skipped, no VWC output).
-        var s14p_dielectric = readUint16(dataBytes, ptr); ptr += 2;
-        var s14p_temp = readInt16(dataBytes, ptr); ptr += 2;
-        var s14p_ec = readUint16(dataBytes, ptr); ptr += 2;
-        ptr += 2; // padding
-        var s14p_pfx = multiSensor ? "SOLYX14_" + sdiAddress + "_" : "";
-        result[s14p_pfx + "dielectric_permittivity"] = s14p_dielectric / 100;
-        result[s14p_pfx + "temperature_C"] = s14p_temp / 10;
-        result[s14p_pfx + "bulk_EC_uS_cm"] = s14p_ec;
     }
     return ptr;
 }

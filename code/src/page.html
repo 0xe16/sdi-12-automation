@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SDI-12 node setup (proof of concept)</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --text: #1d2330; --muted: #5b6475; --line: #dfe3ea;
+    --accent: #1b5fd1; --accent-text: #ffffff; --ok: #1d7a46; --ok-bg: #e6f4ec;
+    --warn: #8a5a00; --warn-bg: #fdf1d6; --bad: #a8261d; --bad-bg: #fbe4e1; --code-bg: #f0f2f6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14171d; --card: #1c2029; --text: #e6e9ef; --muted: #9aa3b5; --line: #2d3340;
+      --accent: #5b92f0; --accent-text: #0e1522; --ok: #6fd09a; --ok-bg: #173225;
+      --warn: #f0c36a; --warn-bg: #3a2f14; --bad: #f08a82; --bad-bg: #3b1d1a; --code-bg: #12151b;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header, main { max-width: 920px; margin: 0 auto; padding: 0 16px; }
+  header { padding-top: 24px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 0 0 12px; }
+  .tag { font-size: 12px; font-weight: 600; background: var(--warn-bg); color: var(--warn); border-radius: 999px; padding: 2px 10px; vertical-align: middle; margin-left: 8px; }
+  .sub { color: var(--muted); margin: 0 0 16px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
+  select, input[type=number], input[type=text], input[type=password] {
+    font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px;
+  }
+  input[type=number] { width: 110px; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 8px 0; }
+  .field { display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--muted); }
+  .hint { color: var(--muted); font-size: 13px; margin: 4px 0; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+  .chip { background: var(--code-bg); border-radius: 999px; padding: 3px 12px; font-size: 13px; }
+  .chip.ok { background: var(--ok-bg); color: var(--ok); }
+  .chip.bad { background: var(--bad-bg); color: var(--bad); }
+  pre, textarea.code { background: var(--code-bg); border-radius: 8px; padding: 10px 12px; margin: 6px 0; overflow: auto; font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; color: var(--text); }
+  textarea.code { width: 100%; height: 240px; border: 0; resize: vertical; }
+  code { font: 13px ui-monospace, Menlo, Consolas, monospace; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+  [hidden] { display: none !important; }
+  .banner { border-radius: 8px; padding: 10px 12px; margin: 10px 0; }
+  .banner.ok { background: var(--ok-bg); color: var(--ok); }
+  .banner.warn { background: var(--warn-bg); color: var(--warn); }
+  .banner.bad { background: var(--bad-bg); color: var(--bad); }
+  .badge { font-size: 12px; font-weight: 600; border-radius: 4px; padding: 1px 8px; }
+  .badge.ok { background: var(--ok-bg); color: var(--ok); }
+  .badge.change, .badge.new { background: var(--warn-bg); color: var(--warn); }
+  .badge.stale { background: var(--bad-bg); color: var(--bad); }
+  td.mono { font: 13px ui-monospace, Menlo, Consolas, monospace; word-break: break-all; }
+  progress { width: 100%; height: 8px; }
+  details { margin: 8px 0; }
+  summary { cursor: pointer; color: var(--accent); }
+  #log { max-height: 220px; }
+  ul.plain { margin: 6px 0; padding-left: 20px; }
+  .spacer { flex: 1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>SDI-12 node setup <span class="tag">proof of concept</span></h1>
+  <p class="sub">Pick the sensors on a Dragino SDI-12-LB, generate its configuration and Things Stack formatter, push the configuration over Bluetooth and read it back to check it.</p>
+</header>
+
+<main>
+  <section id="secConn">
+    <h2>1. Connect and detect</h2>
+    <div class="row">
+      <label><input type="radio" name="conn" value="ble" id="connBle"> Bluetooth (real node)</label>
+      <label><input type="radio" name="conn" value="fake" id="connFake" checked> Fake node (demo, no hardware)</label>
+      <label class="field" id="prefixWrap">Device name starts with (blank = show all)<input type="text" id="namePrefix" placeholder="e.g. SDI" style="width:160px" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <label id="fakePinWrap"><input type="checkbox" id="fakePin"> fake node asks for a PIN (123456)</label>
+      <label id="fakeNewWrap"><input type="checkbox" id="fakeNew"> fake node has a new sensor at address 0</label>
+    </div>
+    <p class="hint" id="bleHint"></p>
+    <div class="row">
+      <label class="field">AT PIN (only if the node asks; kept in memory, never saved)
+        <input type="password" id="pin" autocomplete="off" style="width:200px"></label>
+      <button id="connect" class="primary">Connect</button>
+      <button id="unlock" disabled>Unlock</button>
+      <button id="disconnect" disabled>Disconnect</button>
+      <span id="status" class="hint">Not connected.</span>
+    </div>
+    <div id="fwBanner"></div>
+    <details>
+      <summary>Advanced</summary>
+      <div class="row">
+        <label class="field">Command timeout (ms)<input type="number" id="timeoutMs" value="3000" min="200" step="100"></label>
+        <label class="field">Identify timeout per address (ms)<input type="number" id="idTimeoutMs" value="10000" min="2000" step="1000"></label>
+        <label class="field">Sensor command timeout (ms)<input type="number" id="sensorTimeoutMs" value="20000" min="2000" step="1000"></label>
+        <label class="field">Line ending
+          <select id="eol"><option value="&#13;&#10;" selected>CR LF</option><option value="&#10;">LF</option><option value="&#13;">CR</option></select></label>
+        <label class="field">PIN line format<input type="text" id="pinFormat" value="{pin}" style="width:160px"></label>
+        <label class="field">Bluetooth chunk size (bytes)<input type="number" id="chunk" value="20" min="1" max="512"></label>
+        <label class="field">Chunk delay (ms)<input type="number" id="chunkDelay" value="30" min="0" max="500"></label>
+      </div>
+      <p class="hint">The PIN line format and line ending are assumptions; match whatever your existing console sends.</p>
+    </details>
+    <div class="row">
+      <label><input type="checkbox" id="autoScan" checked> Scan automatically after connecting</label>
+      <label class="field">Addresses to probe<input type="text" id="probeList" value="0-9" style="width:110px"></label>
+      <button id="btnDetect" disabled>Scan again</button>
+      <span class="hint" id="scanWhy"></span>
+    </div>
+    <progress id="scanProg" value="0" max="1" hidden></progress>
+    <div id="scanBanner"></div>
+    <div id="nodeCheck" class="hint"></div>
+    <div id="detectBox" hidden>
+      <table>
+        <thead><tr><th style="width:70px">Address</th><th>Found</th><th>Read mode</th><th>Details</th><th style="width:210px">Address</th></tr></thead>
+        <tbody id="detectRows"></tbody>
+      </table>
+      <div class="row"><button id="useDetected" class="primary" disabled>Use these sensors</button><span class="hint" id="detectNote"></span></div>
+    </div>
+    <p class="hint">After connecting, the tool checks the firmware and the node's current settings, then probes each address (identify, then a concurrent test, falling back to sequential). Nothing in your sensor table changes until you choose Use these sensors. Concurrent starts every sensor, waits once, then reads each; sequential reads one sensor at a time. Either way, all data goes out in one uplink. Each present sensor takes roughly 10&#8211;30 s and each empty address up to the identify timeout. The lab master formatter covers addresses 1&#8211;9; a sensor found at 0 gets a Change address button. New sensors all ship at address 0, so connect and re-address them one at a time: only one sensor may be at address 0 when you press it. Only the Solyx 14 is bench-verified so far.</p>
+  </section>
+
+  <section id="secSensors">
+    <h2>2. Sensors on this node</h2>
+    <table>
+      <thead><tr><th style="width:90px">Address</th><th>Model</th><th>Read mode</th><th>Detected</th><th style="width:90px"></th></tr></thead>
+      <tbody id="sensorRows"></tbody>
+    </table>
+    <div class="row">
+      <button id="addSensor">Add sensor</button>
+      <button id="saveProfile">Save profile</button>
+      <button id="loadProfileBtn">Load profile</button>
+      <input type="file" id="loadProfile" accept="application/json,.json" hidden>
+    </div>
+  </section>
+
+  <section id="secNode">
+    <h2>3. Node settings</h2>
+    <div class="row">
+      <label class="field">Sampling interval (minutes)<input type="number" id="tdcMin" min="1" step="1" value="20"></label>
+      <label class="field">12 V warm-up before sampling (ms)<input type="number" id="warmup" min="0" step="100" value="5000"></label>
+    </div>
+    <p class="hint">Fixed by the tool: the data rate is locked to DR3 with ADR off so the whole payload fits in one uplink (set <code>AT+ADR=0</code> first, then <code>AT+DR=3</code>), and <code>AT+ALLDATAMOD=1</code> with <code>AT+DATAUP=0</code>.</p>
+  </section>
+
+  <section id="secGen">
+    <h2>4. Generated configuration</h2>
+    <div id="genErrors"></div>
+    <div id="genBody">
+      <div class="chips" id="chips"></div>
+      <div id="genWarnings"></div>
+      <h3 style="font-size:14px;margin:12px 0 4px">Command slots</h3>
+      <table>
+        <thead><tr><th style="width:60px">Slot</th><th>Command</th><th>Role</th><th>Value packing (DATACONV)</th></tr></thead>
+        <tbody id="slotRows"></tbody>
+      </table>
+      <h3 style="font-size:14px;margin:12px 0 4px">AT commands, in the order they are sent</h3>
+      <pre id="cmdList"></pre>
+      <div class="row"><button id="copyCmds">Copy commands</button></div>
+      <h3 style="font-size:14px;margin:12px 0 4px">Sample uplink for the Things Stack test box (FPort 2)</h3>
+      <pre id="sampleHex"></pre>
+      <details>
+        <summary>Things Stack payload formatter</summary>
+        <p class="hint">Paste into the application's Payload formatters &#8594; Uplink &#8594; Custom JavaScript formatter, replacing everything in the box.</p>
+        <textarea class="code" id="formatterText" readonly spellcheck="false"></textarea>
+        <div class="row"><button id="copyFormatter">Copy formatter</button><button id="downloadFormatter">Download .js</button></div>
+      </details>
+    </div>
+  </section>
+
+  <section id="secPush">
+    <h2>5. Push to the node</h2>
+    <div class="row">
+      <button id="btnRead" disabled>Read node config</button>
+      <button id="btnPush" class="primary" disabled>Push config and verify</button>
+      <button id="btnVerify" disabled>Verify only</button>
+    </div>
+    <progress id="prog" value="0" max="1" hidden></progress>
+    <div id="banner"></div>
+    <div id="diffWrap" hidden>
+      <div class="row"><label><input type="checkbox" id="showAll"> show matching rows too</label><span id="diffCounts" class="hint"></span></div>
+      <table>
+        <thead><tr><th>Setting</th><th>On the node</th><th>Generated</th><th></th></tr></thead>
+        <tbody id="diffRows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="secConsole">
+    <h2>6. Console</h2>
+    <p class="hint">Send any command straight to the node, for example <code>AT+VER=?</code>, <code>AT+CFGDEV=1I!,0</code> or <code>AT+PLDTA=10,0</code>. Everything the app sends and receives also appears here. Up and Down arrows recall earlier commands.</p>
+    <div class="row">
+      <input type="text" id="consoleInput" class="mono" style="flex:1;min-width:260px" placeholder="AT+..." autocomplete="off" autocapitalize="off" spellcheck="false" disabled>
+      <label class="field">Timeout (s, blank = automatic)<input type="number" id="consoleTimeout" min="1" step="1" style="width:90px"></label>
+      <button id="consoleSend" class="primary" disabled>Send</button>
+    </div>
+    <pre id="log"></pre>
+    <div class="row"><button id="clearLog">Clear</button><button id="copyLog">Copy log</button></div>
+  </section>
+
+</main>
+
+<script type="text/plain" id="formatterTpl">/*FORMATTER*/</script>
+<script>
+/*CORE*/
+</script>
+<script>
+/*UI*/
+</script>
+</body>
+</html>
