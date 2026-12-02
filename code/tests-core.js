@@ -803,3 +803,41 @@ test("PIN answered with AT_ERROR (node already unlocked, bench 2026-12-01): unlo
   assert.ok(Date.now() - t0 < 1000, "no 4 s wait");
   assert.strictEqual((await client.command("AT+TDC=?")).reply, "1200000");
 });
+
+// Bench 2026-12-02: a node that stops answering (busy, hung, restarting) or a garbled identify reply is not "no sensor".
+function stubClient(answers) {
+  return { sent: [], command: async function (cmd) {
+    this.sent.push(cmd);
+    var a = answers[cmd];
+    if (a === "TIMEOUT") { throw new Error("Timed out waiting for reply to " + cmd); }
+    return { ok: true, reply: a === undefined ? "" : a, raw: [], lines: [] };
+  } };
+}
+
+test("scan: a timeout is 'no answer', not an empty address; a garbled identify is flagged, not dropped", async function () {
+  var c = stubClient({ "AT+CFGDEV=1I!,0": "", "AT+CFGDEV=2I!,0": "TIMEOUT", "AT+CFGDEV=3I!,0": "24METER   SLYX14100SX14000000530" });
+  var full = await core.detectSensors(c, [1, 2, 3], 1000, null, 1000, false);
+  assert.deepStrictEqual(full.map(function (r) { return [r.address, r.present, !!r.noAnswer, r.garbled || null]; }),
+    [[1, false, false, null], [2, false, true, null], [3, false, false, "24METER   SLYX14100SX14000000530"]]);
+  var quick = await core.detectSensors(c, [2, 3], 1000, null, 1000, true);
+  assert.ok(quick[0].noAnswer && !quick[0].present);
+  assert.ok(quick[1].garbled && !quick[1].present);
+});
+
+test("scan: a C! test that times out does not make the sensor 'M! only' (and M! is not tried)", async function () {
+  var c = stubClient({ "AT+CFGDEV=2I!,0": "214METER   SLYX14100SX14000000530", "AT+CFGDEV=2C!,3,1": "TIMEOUT", "AT+CFGDEV=2M!,3,1": "20013\n2+1.00+19.0+0" });
+  var r = await core.probeAddress(c, 2, 1000, 1000);
+  assert.strictEqual(r.present, true);
+  assert.strictEqual(r.noAnswer, true);
+  assert.strictEqual(r.mode, null);
+  assert.ok(c.sent.indexOf("AT+CFGDEV=2M!,3,1") < 0, "M! not tried after the node went quiet");
+  assert.strictEqual(core.sensorsFromDetection([r]).length, 0, "not added");
+});
+
+test("re-address: a free-address check that times out stops the change instead of assuming the address is free", async function () {
+  var c = stubClient({ "AT+CFGDEV=0I!,0": "014METER   SLYX14100SX14000000999", "AT+CFGDEV=4I!,0": "TIMEOUT" });
+  var r = await core.readdressSensor(c, 0, 4, 1000, 1000, {});
+  assert.strictEqual(r.ok, false);
+  assert.ok(/didn't answer in time/.test(r.note), r.note);
+  assert.ok(c.sent.indexOf("AT+CFGDEV=0A4!,0") < 0, "no address change sent");
+});

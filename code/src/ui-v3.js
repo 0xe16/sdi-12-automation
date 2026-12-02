@@ -652,15 +652,19 @@
       setStatus(connStatus());
       var found = res.filter(function (r) { return r.present; });
       var usable = sensorsFromDetection(res);
-      res.forEach(function (r) { busKnown[r.address] = r.present; });
+      res.forEach(function (r) { if (r.present || (!r.noAnswer && !r.garbled)) { busKnown[r.address] = r.present; } else { delete busKnown[r.address]; } });   // unclear answers prove nothing
       scanRes = res; renderScanBox();
       var notes = [];
+      var quiet = res.filter(function (r) { return !r.present && r.noAnswer; }).map(function (r) { return r.address; });
+      var garbled = res.filter(function (r) { return !r.present && r.garbled; });
+      if (quiet.length) { notes.push("no answer in time at " + quiet.join(",") + " (node busy or restarting? scan those again)"); }
+      garbled.forEach(function (r) { notes.push(r.address + ": garbled reply '" + r.garbled + "', scan it again"); });
       found.forEach(function (r) {
         if (r.address < 1 || r.address > maxAddress()) { notes.push(r.address + ": " + r.id.serial + " is outside 1-" + maxAddress() + ", set its address"); }
         else if (!r.catalogModel) { notes.push(r.address + ": " + r.id.model + " not in catalog, press Learn"); }
-        else if (!r.mode) { notes.push(r.address + ": no read mode worked, skipped"); }
+        else if (!r.mode) { notes.push(r.address + (r.noAnswer ? ": the node stopped answering during the read test, scan it again" : ": no read mode worked, skipped")); }
       });
-      msg("scanMsg", usable.length ? "ok" : "warn", found.length + " answered (" + found.map(function (r) { return r.address; }).join(",") + "); " + usable.length + " usable." +
+      msg("scanMsg", usable.length && !quiet.length && !garbled.length ? "ok" : "warn", found.length + " answered (" + found.map(function (r) { return r.address; }).join(",") + "); " + usable.length + " usable." +
         (q && found.length ? " Quick scan: C! support not tested (catalog defaults assumed)." : "") + (usable.length ? " Review, then Add to table." : "") + (notes.length ? " " + notes.join("; ") + "." : ""));
     } catch (e) { setStatus(connStatus()); msg("scanMsg", "bad", "Scan stopped: " + e.message); }
     finally { sp.hidden = true; }
@@ -684,8 +688,10 @@
       try {
         msg("scanMsg", "", "");
         setStatus("Looking for a sensor at address 0...");
-        var r0 = await tryCfgdev(client, "AT+CFGDEV=0I!,0", o.idTimeoutMs);
-        var id0 = r0 ? parseId(r0.reply, 0) : null;
+        var a0 = await identifyAt(client, 0, o.idTimeoutMs);
+        var id0 = a0.id || null;
+        if (a0.noAnswer) { msg("scanMsg", "warn", "The node didn't answer in time (busy sending, or restarting?). Try again in a moment."); return; }
+        if (a0.garbled) { msg("scanMsg", "warn", "Something answered at address 0, but the reply was garbled ('" + a0.garbled + "'). Try again."); return; }
         if (!id0) { msg("scanMsg", "warn", "Nothing answers at address 0. Wire a new sensor (factory address 0), or use Scan bus for sensors that already have an address."); return; }
         var res = null, to = null;
         for (var i = 0; i < cands.length; i++) {

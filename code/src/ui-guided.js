@@ -179,12 +179,15 @@
 
   // ---- Connection pill, console mirror, keep-alive ----
   function updatePill() {
-    var t = B.client ? "Connected" + (st.practice ? " (practice node)" : "") + (B.fwVersion ? " · firmware v" + B.fwVersion : "") : "Not connected";
+    var t = B.client ? "Connected" + (B.transport instanceof FakeNode ? " (practice node)" : "") + (B.fwVersion ? " · firmware v" + B.fwVersion : "") : "Not connected";
     $("gConn").textContent = t;
   }
   $("gLog").textContent = $("log").textContent;
   B.onLog = function (t, dir, text) {
     if (dir === ">" || dir === "<") { st.lastTraffic = Date.now(); }   // only traffic with the node counts for the keep-alive
+    // Practice or real follows the connection actually made, wherever it was made (bench 2026-12-02: after practising,
+    // a real node connected in Advanced was still treated as the practice node, so the keep-alive never ran).
+    if (dir === "i" && /^Connected \(/.test(text)) { st.practice = /fake node/.test(text); }
     if (dir === "i") { updatePill(); }
     var g = $("gLog"); g.textContent += t + " " + dir + " " + text + "\n";
     if ($("gConsole").open) { g.scrollTop = g.scrollHeight; }
@@ -208,7 +211,7 @@
   // Keep-alive (decided): a harmless query while waiting, e.g. while a sensor is being wired. Bench 2026-12-01: the
   // node drops Bluetooth after about 45 s without traffic (45 s gaps were borderline), so send after 20 s of quiet.
   setInterval(function () {
-    if (!B.client || B.busy || st.gBusy || st.practice) { return; }
+    if (!B.client || B.busy || st.gBusy || B.transport instanceof FakeNode) { return; }
     if (Date.now() - st.lastTraffic < 20000) { return; }
     st.lastTraffic = Date.now();
     B.client.command("AT+VER=?", 5000).catch(function () { /* a drop is reported by onDisconnect */ });
@@ -351,15 +354,18 @@
       $("gCheckNow").textContent = "Looking for a new sensor at number 0…";
       var res = await detectSensors(B.client, [0], o().sensorTimeoutMs, null, o().idTimeoutMs, false);
       $("gCheckNow").textContent = "";
-      st.checked0 = true; st.busKnown[0] = res[0].present;
+      st.checked0 = true;
+      var unclear0 = res[0].noAnswer || res[0].garbled;
+      if (!unclear0) { st.busKnown[0] = res[0].present; }
+      st.unclear = (st.unclear || []).filter(function (r) { return r.address !== 0; }).concat(unclear0 ? [res[0]] : []);
       if (res[0].present) { st.found = [res[0]].concat(st.found.filter(function (r) { return r.address !== 0; })); }
       renderCheckResult();
       announce(res[0].present ? "A new sensor was found at number 0." : "Nothing at number 0.");
-      if (!res[0].present) { box("gAlert", "ok", "Nothing answered at number 0."); }
+      if (!res[0].present && !unclear0) { box("gAlert", "ok", "Nothing answered at number 0."); }
     });
   }
   ENTER.check = function () {
-    st.checked0 = false; st.found = null;
+    st.checked0 = false; st.found = null; st.unclear = [];
     $("gCheckResult").textContent = ""; $("gCheckBtns").textContent = ""; $("gCheckNow").textContent = "";
     if (st.fwWarn) { box("gCheckResult", "warn", st.fwWarn); }
     work(async function () {
@@ -375,7 +381,8 @@
         if (addr !== null && addr !== undefined) { $("gCheckNow").textContent = "Looking for a sensor at number " + addr + " (" + (i + 1) + " of " + n + ")…"; }
       }, o().idTimeoutMs, false);
       prog.value = total;
-      st.busKnown = {}; res.forEach(function (r) { st.busKnown[r.address] = r.present; });
+      st.busKnown = {}; res.forEach(function (r) { if (r.present || (!r.noAnswer && !r.garbled)) { st.busKnown[r.address] = r.present; } });
+      st.unclear = res.filter(function (r) { return r.noAnswer || r.garbled; });   // didn't answer in time, or answered garbled: unknown, not empty
       st.found = res.filter(function (r) { return r.present; });
       st.unknown = st.found.filter(function (r) { return !r.catalogModel && r.mode && r.address >= 1; });
       $("gCheckNow").textContent = "";
@@ -432,6 +439,19 @@
     parts.push(st.oldSlots ? "The node already has a setup (" + st.oldSlots + " of 15 setting slots in use). Sending a new setup replaces it." : "The node has no setup stored yet.");
     var d = el("div", { "class": "g-msg ok" }); parts.forEach(function (p) { d.appendChild(typeof p === "string" ? el("p", null, p) : p); });
     out.appendChild(d);
+    var unclear = st.unclear || [];
+    if (unclear.length) {
+      var w = el("div", { "class": "g-msg warn", id: "gCheckUnclear" });
+      w.appendChild(el("p", null, "")).appendChild(el("strong", null, "Some sensor numbers couldn't be checked."));
+      var wl = el("ul");
+      unclear.forEach(function (r) {
+        wl.appendChild(el("li", null, r.garbled && !r.present ? "Number " + r.address + " answered, but the reply was garbled." :
+          "Number " + r.address + (r.present ? " answered, then the node stopped answering during its test reading." : " got no answer in time.")));
+      });
+      w.appendChild(wl);
+      w.appendChild(el("p", null, "The node may have been busy sending data, or restarting. Press Check again before you continue."));
+      out.appendChild(w);
+    }
     // Numbers 1-9 are checked by default; number 0 (new, unnumbered sensors) only when asked.
     if (!st.checked0) {
       var z = el("button", { "class": "g-btn sec small", id: "gCheck0" }, "Also check number 0 (new sensors)");
@@ -522,8 +542,10 @@
     work(async function () {
       box("gFindMsg", "ok", "Looking for a new sensor…");
       var c = B.client, op = o();
-      var r0 = await tryCfgdev(c, "AT+CFGDEV=0I!,0", op.idTimeoutMs);
-      var id0 = r0 ? parseId(r0.reply, 0) : null;
+      var a0 = await identifyAt(c, 0, op.idTimeoutMs);
+      var id0 = a0.id || null;
+      if (a0.noAnswer) { box("gFindMsg", "warn", [el("strong", null, "The node didn't answer in time."), "It may be busy sending data. Wait a few seconds, then press Find sensor again."]); return; }
+      if (a0.garbled) { box("gFindMsg", "warn", [el("strong", null, "A sensor answered, but its reply was garbled."), "Press Find sensor again. If this keeps happening, check the sensor's wiring."]); return; }
       if (!id0) {
         box("gFindMsg", "warn", [el("strong", null, "No new sensor found."), "Check that only one new sensor is connected and that its three wires are in the right terminals, then press Find sensor again."]);
         return;
@@ -538,7 +560,8 @@
         st.busKnown[to] = true;
       }
       if (!res || !res.ok) {
-        box("gFindMsg", "bad", [el("strong", null, "The sensor's number couldn't be changed."), res && /answered at address 0|Nothing answered/.test(res.note) ? "It stopped answering. Check its wiring and press Find sensor again." :
+        box("gFindMsg", "bad", [el("strong", null, "The sensor's number couldn't be changed."), res && (res.noAnswer || res.garbled) ? "The node didn't answer clearly (it may be busy sending data). Wait a few seconds, then press Find sensor again." :
+          res && /answered at address 0|Nothing answered/.test(res.note) ? "It stopped answering. Check its wiring and press Find sensor again." :
           "Two sensors may be answering at the same number. Disconnect all but one new sensor and try again.", el("details", null)]);
         $("gFindMsg").querySelector("details").appendChild(el("summary", null, "Details"));
         $("gFindMsg").querySelector("details").appendChild(el("pre", null, res ? res.note : "no reply"));
@@ -558,7 +581,8 @@
       var c = B.client, op = o();
       box("gFindMsg", "ok", "Checking where sensor " + pf.serial + " ended up…");
       var r = await tryCfgdev(c, "AT+CFGDEV=" + pf.to + "I!,0", op.idTimeoutMs);
-      var id = r ? parseId(r.reply, pf.to) : null;
+      var id = parseId(r.reply, pf.to);
+      if (r.timedOut) { st.pendingFind = null; box("gFindMsg", "warn", [el("strong", null, "The node didn't answer in time, so it isn't clear where the sensor ended up."), "Go Back to Checking the node and press Check again."]); return; }
       if (id && id.serial === pf.serial) { st.busKnown[pf.to] = true; await addFoundSensor(c, pf.to, id); st.pendingFind = null; return; }
       st.pendingFind = null;
       box("gFindMsg", "warn", [el("strong", null, "The sensor didn't get its new number."), "Press Find sensor again."]);
@@ -569,6 +593,7 @@
       var det = await probeAddress(c, to, op.sensorTimeoutMs, op.idTimeoutMs, idAtTo);
       if (!det.catalogModel) {
         if (det.mode && det.data) { st.unknown.push(det); box("gFindMsg", "warn", "Sensor " + to + " is a type this app doesn't know yet. Name its values below."); openLearn(det); }
+        else if (det.noAnswer) { box("gFindMsg", "warn", "The sensor is now number " + to + ", but the node stopped answering while reading it. Go Back and press Check again to add it."); }
         else { box("gFindMsg", "warn", "The sensor is now number " + to + " but gave no reading, so it can't be added. Check its wiring, or use the Advanced tab."); }
         return;
       }

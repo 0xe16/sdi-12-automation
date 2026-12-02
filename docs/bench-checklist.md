@@ -1,6 +1,6 @@
 # Final bench session checklist
 
-About 45–60 minutes. What you need:
+About 50–65 minutes. What you need:
 - the node, on firmware v1.3.2;
 - 2–3 Solyx 14 sensors;
 - a laptop with Chrome or Edge;
@@ -90,6 +90,16 @@ Start with the sensors on the wire at numbers 1–2, or 1–3, as they are now.
 22. [ ] Switch the laptop to dark mode and look at both tabs. Anything hard to read? ______
 23. [ ] Android phone, Chrome, if available: open the page, **Practise without hardware**, and go through to Paperwork.
     Then, if possible, connect to the real node from the phone (steps 1–2 only).
+
+## F. Node facts from the manual (about 5 min; added 2026-12-02)
+
+24. [ ] In the Advanced console, send each of these and note the replies:
+    `AT+PNACKMD=?` → ______   `AT+SYNCMOD=?` → ______
+    (The manual says stored records need both set to 1. The Test step reads stored records.)
+25. [ ] Battery: send `AT+PLDTA=10,0`. In the newest record, read the first two hex bytes as one number in mV (for example `0e 2e` = 0x0E2E = 3630 mV): ______ mV.
+    (Supply range is 2.5–3.6 V. A low value could explain the restart seen on 2026-12-02.)
+26. [ ] With The Things Stack **Live data** open, run one **Scan bus** (addresses 1-3).
+    Expect: no FPort 100 messages appear (the manual says debug commands uplink on FPort 100; the bench suggests they don't when sent over Bluetooth). ______
 
 ---
 

@@ -1,12 +1,12 @@
-# SDI-12-LB/LS node reference (from Dragino docs, read 2026-11-13)
+# SDI-12-LB/LS node reference (from Dragino docs, read 2026-11-13; re-read 2026-12-02)
 
 Source: Dragino "SDI-12-LB/LS" documentation PDF (49 pp, firmware features up to v1.3.2). Items marked (infer) are inferences, (test) need a bench check. Later bench findings are in `../CLAUDE.md` and `../fixtures/observed-node-behavior.md`.
 
 ## Hardware
 - Terminals, in order: +3v3_OUT, +5v_OUT, GND, INT, IN1, IN2, IDC_IN, VDC_IN, SDI-12_DATA, +12v_OUT, GND.
 - Sensor wiring: power -> +12v_OUT, ground -> GND, data -> SDI-12_DATA.
-- Output limits: 12 V 100 mA, 5 V 300 mA. Battery: 8500 mAh Li-SOCl2 (LB), max continuous 130 mA; TX 125 mA @ 20 dBm; sleep 5 uA. LS = solar + 3000 mAh Li-ion.
-- Button: 1-3 s = send uplink + BLE on; >3 s = activate/join (BLE on); 5 fast presses = deactivate (deep sleep). BLE shuts off after 60 s idle. BLE only on after button, activate, or power-on/reset. The BLE name is the node's DevEUI. Each node has a 6-character AT PIN on its label.
+- Output limits: 12 V 100 mA, 5 V 300 mA. Battery: 8500 mAh Li-SOCl2 (LB), max continuous 130 mA; TX 125 mA @ 20 dBm; sleep 5 uA. LS = solar + 3000 mAh Li-ion. Supply 2.5–3.6 V (battery voltage is the first 2 payload bytes, mV). A restart prints `Dragino OTA bootloader US915 v1.3` on the console (seen on the bench 2026-12-02 after the node stopped answering for ~30 s; cause not known).
+- Button: 1-3 s = send uplink + BLE on; >3 s = activate/join (BLE on); 5 fast presses = deactivate (deep sleep). Manual 1.8: "If there is no activity connection on BLE in 60 seconds, sensor will shut down BLE" (re-read 2026-12-02: most likely means nobody connected within 60 s; a connected link stayed up 9.5 min with no traffic on the bench, 2026-12-02). BLE only on after button, activate, or power-on/reset, so it is on again after a restart. A >3 s press (activate) puts the node in OTA mode for 3 s, then it joins. The BLE name is the node's DevEUI. Each node has a 6-character AT PIN on its label.
 - Extra inputs (leave off to save payload bytes): INT pin, IN1/IN2, pulse count, VDC_IN (0-30 V), IDC_IN (0-20 mA); AT+EXT=a,b,c adds 4+2+2 bytes after PAYVER.
 
 ## Data pipeline (per sampling, every TDC; default 20 min)
@@ -20,7 +20,7 @@ Source: Dragino "SDI-12-LB/LS" documentation PDF (49 pp, firmware features up to
 - AT+CMDEAR=m,n erases COMMAND/DATACUT (and DATACONV, bench-confirmed) m..n. Downlink 09 mm nn.
 - AT+DATAUP=0: one uplink: BAT(2)+PAYVER(1)+data. AT+DATAUP=1[,gap_ms]: split uplinks: BAT(2)+PAYVER(1)+COUNT(1)+INDEX(1)+data; max 15 segments / 1500 B. AT+NEWLINE=ALL|a+b+c|NULL (v1.3.2+, with DATAUP=1).
 - AT+PAYVER=n (default 1). AT+TDC=ms (AT is ms; downlink 01 is seconds). AT+12VT=ms.
-- Debug: AT+CFGDEV=<sdi12 cmd>,<delay_s>[,useD0] (raw command; delay 0 = 810 ms). Examples: AT+CFGDEV=?!,0 / 0A3!,0 / 3I!,0 / 3M!,1,1. Results uplink on FPORT 100.
+- Debug: AT+CFGDEV=<sdi12 cmd>,<delay_s>[,useD0] (raw command; delay 0 = 810 ms). Examples: AT+CFGDEV=?!,0 / 0A3!,0 / 3I!,0 / 3M!,1,1. The manual says debug commands uplink their reply on FPORT 100 (NULL = 0x4E554C4C when no reply); the downlink form (0xA8) has an uplink on/off flag the AT form lacks. Bench 2026-12-02: the uplink counter rose by 1 over ~40 CFGDEV commands in 15 min, so commands sent over BLE almost certainly do not each uplink (infer; confirm in Live data).
 - AT+SDITIMING=13,9 (default; v1.3.0+).
 - AT+PLDTA=n,0|1 prints the last n stored payload slots in hex/string; AT+CLRDTA clears.
 
@@ -31,7 +31,7 @@ Source: Dragino "SDI-12-LB/LS" documentation PDF (49 pp, firmware features up to
 - Size limit: 11 B total at US915 DR0. To lift: AT+ADR=0 then AT+DR=3 (242 B). Oversize payloads arrive empty.
 
 ## Datalog (v1.3.0+)
-Stores up to 3072 records; resends after an outage. Needs LoRaWAN 1.0.3+ MAC (The Things Stack is fine).
+Stores up to 3072 storage groups; resends after an outage. Needs LoRaWAN 1.0.3+ MAC (The Things Stack is fine). Section 2.9.2: datalog needs AT+SYNCMOD=1 (default) and AT+PNACKMD=1 (test: whether the Test step's stored records depend on PNACKMD). Section 2.9.6: each entry stores at most 55 bytes of sensor data (more is cut); groups used per record: <=10 B 1, 11-25 B 2, 26-40 B 3, 41-55 B 4. AT+PLDTA=n counts groups, so n=10 covers any record.
 
 ## Doc quirks
 - 12VT/5VT/3V3T wording about "normally open/closed" is inconsistent; measure the rail.

@@ -235,3 +235,27 @@ Findings:
 - **Connecting 2 s after a button press failed** ("Bluetooth device chosen", then "Bluetooth connection closed" and "GATT Server is disconnected"); reconnecting a few seconds later worked. Connect now retries up to 3 times, 3 s apart.
 - **Every line twice** after Reconnect was pressed while already connected (on a banner left from an earlier drop): an older Bluetooth session was still listening. Fixed: one listener at a time, Reconnect does nothing when connected, and a new connection clears the banner.
 - Another unexplained drop: a keep-alive `AT+VER=?` at 19:01:07 was never acknowledged (link dropped 6 s later).
+
+### Bench session 2026-12-02 (US915 v1.3.2, Web Bluetooth, Advanced tab; Solyx 530 at 2, 367 at 3; DevEUI masked as A840410000000000)
+- **A connected link stayed up 9.5 min with no traffic** (15:33:15 → 15:42:49), and 63 s at 15:31, with the keep-alive accidentally off (it stayed off after practice mode had been chosen; fixed). This contradicts the earlier "drops after ~45 s idle"; the manual's "no activity connection on BLE in 60 seconds" more likely means nobody connected within 60 s.
+- **PIN expiry confirmed:** unlocked 15:27:27; a reconnect at 15:29:48 got `AT_ERROR` to the PIN (still unlocked); `Incorrect Password` at 15:32:33 (5 min 6 s after the unlock, across a reconnect). The automatic resend and retry worked mid re-address (`AT+CFGDEV=3A9!,0`).
+- **Quick-mode re-address works on the real node:** 2→8, 3→9, 8→2, 9→3, each confirmed by the sensor's one-character reply (`8`, `9`, `2`, `3`) about 6 s later.
+- **Garbled identify reply:** quick scan, `AT+CFGDEV=2I!,0` returned `24METER   SLYX14100SX14000000530` (the `1` of the SDI-12 version lost). The scan dropped it silently as "not there"; now flagged as garbled.
+- **Node stopped answering, then restarted:**
+  ```
+  15:44:58 > AT+CFGDEV=1I!,0
+  15:45:08 < ***** UpLinkCounter= 80 *****
+  15:45:08 < TX on freq 904.300 MHz at DR 3
+  15:45:08 < AT+CFGDEV=1I!,0
+  15:45:08 < RETURN DATA:
+  15:45:14 < (blank line)
+  15:45:14 < OK
+  15:45:14 > AT+CFGDEV=2I!,0          (no reply in 10 s)
+  15:45:24 > AT+CFGDEV=3I!,0          (no reply in 10 s)
+  15:45:34 i 0 answered (); 0 usable.
+  15:45:40 < Dragino OTA bootloader US915 v1.3
+  15:45:43 i Bluetooth connection closed.
+  ```
+  Sensors were on 2 and 3; the scan counted the two timeouts as empty addresses (fixed: reported as "no answer in time"). Cause of the restart not known (battery under load, or a long button press?).
+- An earlier drop at 15:28:15, about 2 s into `AT+CFGDEV=3C!,3,1`: `GATT operation failed for unknown reason`, then the link closed (no console line). Possibly the same kind of restart.
+- **CFGDEV over BLE does not seem to uplink each reply:** `UpLinkCounter` went 79 (15:29:50) → 80 (15:45:08) across ~40 `AT+CFGDEV` commands.

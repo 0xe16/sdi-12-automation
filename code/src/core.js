@@ -1045,13 +1045,27 @@ function countNumbers(line) {
   return m ? m.length : 0;
 }
 
-// A single AT+CFGDEV start-and-read test. Returns null when the node gives no usable reply.
+// One AT+CFGDEV command. A timeout is NOT "nothing there": an empty address answers OK (after ~6 s) with no data, so
+// silence means the node itself didn't answer (busy, hung or restarting; bench 2026-12-02). It comes back as a reply
+// object with timedOut set (no reply text), so callers that only read .reply see nothing, and can tell the difference.
 async function tryCfgdev(client, cmd, timeoutMs) {
   try { return await client.command(cmd, timeoutMs); }
   catch (e) {
-    if (/^Timed out/.test(e.message)) { return null; }   // no answer: treat as "nothing there"
+    if (/^Timed out/.test(e.message)) { return { timedOut: true, ok: false, reply: "", raw: [], lines: [] }; }
     throw e;                                              // PIN problems, a closed connection, write errors: never hide these
   }
+}
+
+// Identify one address. Returns { id } for a sensor, {} for an empty address, { noAnswer: true } when the node didn't
+// answer in time, or { garbled: text } when something answered but the reply can't be read (bench 2026-12-02:
+// "24METER   SLYX14100SX..." with a character lost). Unclear answers are never guessed at and never mean "empty".
+async function identifyAt(client, address, idTimeoutMs) {
+  var r = await tryCfgdev(client, "AT+CFGDEV=" + address + "I!,0", idTimeoutMs);
+  if (r.timedOut) { return { noAnswer: true }; }
+  var id = parseId(r.reply, address);
+  if (id) { return { id: id }; }
+  var text = (r.reply || "").trim();
+  return text ? { garbled: text } : {};
 }
 
 function parseStart(line, address, kind) {
@@ -1064,7 +1078,7 @@ function parseStart(line, address, kind) {
 // kind "C" or "M": start, wait, and read in one command (the node loses a pending result between commands).
 async function testRead(client, address, kind, timeoutMs) {
   var r = await tryCfgdev(client, "AT+CFGDEV=" + address + kind + "!,3,1", timeoutMs);
-  if (!r) { return { ok: false, note: "no reply" }; }
+  if (r.timedOut) { return { ok: false, timedOut: true, note: "the node didn't answer in time" }; }
   var lines = r.reply.split("\n").map(function (l) { return l.trim(); }).filter(function (l) { return l.length > 0; });
   var start = parseStart(lines[0], address, kind);
   var dataLine = null;
@@ -1079,8 +1093,10 @@ async function probeAddress(client, address, timeoutMs, idTimeoutMs, knownId) {
   var res = { address: address, present: false };
   var id = knownId || null;
   if (!id) {
-    var idr = await tryCfgdev(client, "AT+CFGDEV=" + address + "I!,0", idTimeoutMs || timeoutMs);
-    id = idr ? parseId(idr.reply, address) : null;
+    var ida = await identifyAt(client, address, idTimeoutMs || timeoutMs);
+    if (ida.noAnswer) { res.noAnswer = true; }
+    if (ida.garbled) { res.garbled = ida.garbled; }
+    id = ida.id || null;
   }
   if (!id) { return res; }
   res.present = true;
@@ -1089,9 +1105,11 @@ async function probeAddress(client, address, timeoutMs, idTimeoutMs, knownId) {
 
   var c = await testRead(client, address, "C", timeoutMs);
   res.concurrent = c;
+  if (c.timedOut) { res.noAnswer = true; res.mode = null; return res; }   // don't conclude "M! only" from a node that went quiet
   if (c.ok) { res.mode = "concurrent"; res.ttt = c.ttt; res.values = c.values; res.declared = c.declared; res.data = c.data; return res; }
   var m = await testRead(client, address, "M", timeoutMs);
   res.sequential = m;
+  if (m.timedOut) { res.noAnswer = true; }
   if (m.ok) { res.mode = "sequential"; res.ttt = m.ttt; res.values = m.values; res.declared = m.declared; res.data = m.data; return res; }
   res.mode = null;
   return res;
@@ -1107,16 +1125,19 @@ async function readdressSensor(client, from, to, idTimeoutMs, timeoutMs, o) {
   if (from === to) { return { ok: false, note: "The sensor is already at address " + to + "." }; }
   var before = o.before || null;
   if (!before) {
-    var r0 = await tryCfgdev(client, "AT+CFGDEV=" + from + "I!,0", idTimeoutMs);
-    before = r0 ? parseId(r0.reply, from) : null;
+    var a0 = await identifyAt(client, from, idTimeoutMs);
+    if (a0.noAnswer) { return { ok: false, noAnswer: true, note: "The node didn't answer in time when checking address " + from + ". It may be busy; try again." }; }
+    if (a0.garbled) { return { ok: false, garbled: true, note: "The reply from address " + from + " was garbled (" + a0.garbled + "). Try again." }; }
+    before = a0.id || null;
   }
   if (!before) { return { ok: false, note: "Nothing answered at address " + from + "." }; }
   if (!o.skipFreeCheck) {
-    var rt = await tryCfgdev(client, "AT+CFGDEV=" + to + "I!,0", idTimeoutMs);
-    if (rt && parseId(rt.reply, to)) { return { ok: false, note: "A sensor already answers at address " + to + ". Pick a free address." }; }
+    var at = await identifyAt(client, to, idTimeoutMs);
+    if (at.id) { return { ok: false, note: "A sensor already answers at address " + to + ". Pick a free address." }; }
+    if (at.noAnswer || at.garbled) { return { ok: false, noAnswer: !!at.noAnswer, garbled: !!at.garbled, note: "Couldn't confirm address " + to + " is free: " + (at.noAnswer ? "the node didn't answer in time" : "the reply was garbled (" + at.garbled + ")") + ". Try again." }; }
   }
   var rc = await tryCfgdev(client, "AT+CFGDEV=" + from + "A" + to + "!,0", timeoutMs || idTimeoutMs);
-  if (!rc || !rc.ok) { return { ok: false, note: "The node did not confirm the address change (" + (rc ? rc.raw.join(" | ") : "no reply") + "). Check the sensor before continuing." }; }
+  if (!rc || !rc.ok) { return { ok: false, note: "The node did not confirm the address change (" + (!rc || rc.timedOut ? "no reply in time" : rc.raw.join(" | ")) + "). Check the sensor before continuing." }; }
   if (o.verify === false) {
     // Quick: trust the sensor's own reply (it answers with its new address) instead of identifying it again.
     if (rc.reply.trim().split("\n")[0].trim() !== String(to)) { return { ok: false, note: "The sensor replied '" + rc.reply.trim() + "' instead of its new address " + to + ". Check it with a scan." }; }
@@ -1139,8 +1160,10 @@ async function readdressSensor(client, from, to, idTimeoutMs, timeoutMs, o) {
 // Quick: identify only (no C!/M! test). Known models get their catalog defaults; unknown ones have no mode yet.
 async function identifyAddress(client, address, idTimeoutMs) {
   var res = { address: address, present: false, quick: true };
-  var idr = await tryCfgdev(client, "AT+CFGDEV=" + address + "I!,0", idTimeoutMs);
-  var id = idr ? parseId(idr.reply, address) : null;
+  var ida = await identifyAt(client, address, idTimeoutMs);
+  if (ida.noAnswer) { res.noAnswer = true; }
+  if (ida.garbled) { res.garbled = ida.garbled; }
+  var id = ida.id || null;
   if (!id) { return res; }
   res.present = true; res.id = id; res.catalogModel = findCatalogModel(id.model);
   if (res.catalogModel) { var m = CATALOG[res.catalogModel]; res.mode = "concurrent"; res.ttt = m.ttt; res.values = m.returns.length; }
@@ -1278,7 +1301,7 @@ if (typeof module !== "undefined") {
     pushCommands: pushCommands, isEmptyReply: isEmptyReply, slotName: slotName, sleep: sleep, setFormatterTemplate: function (t) { FORMATTER_TEMPLATE = t; },
     readFirmware: readFirmware, parseVersion: parseVersion, versionAtLeast: versionAtLeast,
     parseId: parseId, probeAddress: probeAddress, detectSensors: detectSensors, parseAddressList: parseAddressList,
-    sensorsFromDetection: sensorsFromDetection, parseStoredRecords: parseStoredRecords, suggestModes: suggestModes, maxAddress: maxAddress, STORED_RECORD_MAX: STORED_RECORD_MAX, isRadioNoise: isRadioNoise, findCatalogModel: findCatalogModel, testRead: testRead, readdressSensor: readdressSensor, identifyAddress: identifyAddress, draftFromModel: draftFromModel, blankDraft: blankDraft,
+    sensorsFromDetection: sensorsFromDetection, parseStoredRecords: parseStoredRecords, suggestModes: suggestModes, maxAddress: maxAddress, STORED_RECORD_MAX: STORED_RECORD_MAX, isRadioNoise: isRadioNoise, findCatalogModel: findCatalogModel, testRead: testRead, readdressSensor: readdressSensor, identifyAddress: identifyAddress, identifyAt: identifyAt, draftFromModel: draftFromModel, blankDraft: blankDraft,
     parseValues: parseValues, proposeModel: proposeModel, addReading: addReading, checkModel: checkModel, registerModel: registerModel,
     exportModels: exportModels, payloadLayout: payloadLayout, deploymentCsv: deploymentCsv, deploymentSheet: deploymentSheet, configId: configId, importModels: importModels, encodeValues: encodeValues, generateFormatter: generateFormatter, buildFormatter: buildFormatter
   };

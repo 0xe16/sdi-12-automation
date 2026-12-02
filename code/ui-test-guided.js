@@ -741,6 +741,32 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     assert.strictEqual(await count(), n0 + 1, "one keep-alive about 20 s after the last node traffic");
   });
 
+  await check("after choosing practice, a real node connected in Advanced is treated as real: keep-alive runs, no '(practice node)' label (bench 2026-12-02)", async function () {
+    await fresh({ ble: true });
+    await page.clock.install();
+    await page.reload();
+    await page.click("#gStartPractice");   // practice chosen, but never connected
+    await page.click("#tabAdvanced");
+    await page.check("#connBle"); await page.fill("#pin", "123456"); await page.click("#connect");
+    await until(function () { return /FW v1\.3\.2/.test(document.getElementById("status").textContent); });
+    assert.ok(!/practice/.test(await txt("#gConn")), "pill: " + await txt("#gConn"));
+    var count = function () { return page.evaluate(function () { return (window.__ble.sent.match(/AT\+VER=\?/g) || []).length; }); };
+    var n0 = await count();
+    await page.clock.runFor(22000);
+    assert.strictEqual(await count(), n0 + 1, "keep-alive sent");
+  });
+
+  await check("Check node: a sensor number that gets no answer in time is reported, not counted as empty (bench 2026-12-02)", async function () {
+    await fresh({ ble: true });
+    await page.evaluate(function () { window.__bleOpts = { muteOn: "AT+CFGDEV=2I!" }; });   // that identify gets no reply
+    await page.click("#gStartSetup");
+    await page.fill("#gPin", "123456");
+    await page.click("#gConnect");
+    await until(function () { return document.getElementById("gCheckBtns").children.length > 1; }, null, 120000);
+    assert.ok(/Number 2 got no answer in time/.test(await txt("#gCheckUnclear")), await txt("#gCheckResult"));
+    assert.ok(!/Sensor 2:/.test(await txt("#gCheckResult")), "sensor 2 not listed as found");
+  });
+
   await check("Quick mode has an i button with a short explanation (hover, focus or tap)", async function () {
     await fresh();
     await page.click("#tabAdvanced");
