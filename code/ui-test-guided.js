@@ -99,6 +99,7 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     // Name the unknown sensor's values.
     await page.click("#gUnknownList button");
     assert.ok(await page.isVisible("#gLearn"));
+    assert.ok(!/Sensor 5/.test(await txt("#gUnknownList")), "no second warning while its Learn panel is open");
     var names = ["VWC_raw", "temperature_C", "EC"];
     for (var i = 0; i < 3; i++) { await page.fill("#gLearnRows tr:nth-child(" + (i + 1) + ") input", names[i]); }
     await page.click("#gLearnSave");
@@ -185,6 +186,10 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     await onStep("review");   // check mode also shows Review, with the node's own interval and warm-up
     assert.strictEqual(await page.inputValue("#gInterval"), "20");
     assert.strictEqual(await page.inputValue("#gWarmup"), "5");
+    await page.fill("#gWarmup", "");
+    await textMatches("#gReviewErrors", "Enter the sensor warm-up in seconds");
+    assert.ok(!/12 V warm-up must/.test(await txt("#gReviewErrors")), "plain words, not the technical message");
+    await page.fill("#gWarmup", "5");
     await page.fill("#gNodeName", "Check-02");
     await page.click("#gReviewNext");
     await onStep("send");
@@ -596,6 +601,18 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     await onStep("check");
     await until(function () { return /Keep these sensors/.test(document.getElementById("gCheckBtns").textContent); }, null, 120000);
     assert.ok(/Keep these sensors/.test(await txt("#gCheckBtns")), "the check ran again to the end");
+  });
+
+  await check("Set up another node closes the link on purpose: no 'connection lost' banner", async function () {
+    await fresh({ ble: true });
+    await page.click("#gStartSetup");
+    await page.fill("#gPin", "123456");
+    await page.click("#gConnect");
+    await until(function () { return document.getElementById("gCheckBtns").children.length > 0; }, null, 90000);
+    await page.evaluate(function () { document.getElementById("gAnother").click(); });
+    await until(function () { return /Bluetooth connection closed/.test(document.getElementById("gLog").textContent); }, null, 10000);
+    await page.waitForTimeout(500);
+    assert.ok(await page.isHidden("#gLink"), "no banner after a planned disconnect");
   });
 
   await check("a write the node never acknowledges drops the link with the Reconnect banner (no 'GATT operation already in progress')", async function () {

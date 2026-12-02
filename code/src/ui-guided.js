@@ -193,8 +193,15 @@
   B.onDisconnect = function () {
     updatePill();
     if (st.expectDrop) { st.expectDrop(); return; }   // the Test step expects the drop a button press causes
+    if (st.planned) { hideLink(); return; }           // the app closed the link itself (new node, another node): no banner
     showLink(plain(new Error("Not connected: the connection was closed.")));
   };
+  // Close the link on purpose (Set up another node, Connect to a different node) without the "connection lost" banner.
+  async function dropOnPurpose() {
+    st.planned = true;
+    try { await B.disconnect(); } finally { setTimeout(function () { st.planned = false; }, 1500); }
+    hideLink();
+  }
   // Keep-alive (decided): a harmless query while waiting, e.g. while a sensor is being wired. Bench 2026-12-01: the
   // node drops Bluetooth after about 45 s without traffic (45 s gaps were borderline), so send after 20 s of quiet.
   setInterval(function () {
@@ -306,7 +313,7 @@
 
   // Connect through the browser's Bluetooth list (or the practice node), PIN first, then firmware. Returns v3's result.
   async function connectNode() {
-      if (B.client) { await B.disconnect(); }
+      if (B.client) { await dropOnPurpose(); }
       var p = st.practice;
       $(p ? "connFake" : "connBle").checked = true;
       $("connFake").dispatchEvent(new Event("change"));
@@ -497,7 +504,8 @@
     });
     $("gCount").textContent = "(" + p.sensors.length + " of up to " + maxA() + ")";
     var uk = $("gUnknownList"); uk.textContent = "";
-    st.unknown.filter(function (r) { return !p.sensors.some(function (s) { return s.address === r.address; }); }).forEach(function (r) {
+    var learning = !$("gLearn").hidden && st.learnDet ? st.learnDet.address : null;   // its Learn panel is already open: no second warning
+    st.unknown.filter(function (r) { return r.address !== learning && !p.sensors.some(function (s) { return s.address === r.address; }); }).forEach(function (r) {
       var d = el("div", { "class": "g-msg warn" });
       d.appendChild(el("p", null, "Sensor " + r.address + " (" + r.id.vendor + " " + r.id.model + ") is a type this app doesn't know yet."));
       var b = el("button", { "class": "g-btn small" }, "Name its values");
@@ -580,6 +588,7 @@
     $("gLearnTitle").textContent = "Name the values of " + d.label;
     $("gLearnLead").textContent = "This sensor sends " + d.fields.length + " number" + (d.fields.length === 1 ? "" : "s") + ". Give each one a short name (letters, digits and _ only), e.g. temperature_C. These names appear in ThingsBoard.";
     renderLearn([]);
+    renderSensorList();
     $("gLearn").scrollIntoView({ block: "nearest" });
     $("gLearnRows").querySelector("input").focus();
   }
@@ -615,7 +624,7 @@
       renderLearn(notes.length ? notes : ["Second reading matches the first."]);
     });
   });
-  $("gLearnCancel").addEventListener("click", function () { $("gLearn").hidden = true; st.learnDraft = null; });
+  $("gLearnCancel").addEventListener("click", function () { $("gLearn").hidden = true; st.learnDraft = null; renderSensorList(); });
   $("gLearnSave").addEventListener("click", function () {
     var d = st.learnDraft, det = st.learnDet;
     if (learnCheck().errors.length) { return; }
@@ -670,7 +679,8 @@
     var errs = gen.errors.map(function (e) {
       if (/command slots/.test(e)) { return "Too many sensors are set to be read together: the node can't hold that many settings."; }
       if (/Add at least one sensor/.test(e)) { return "Add at least one sensor first (go Back)."; }
-      if (/Sampling interval/.test(e)) { return "Choose how often to take a reading."; }
+      if (/Sampling interval/.test(e)) { return "Choose how often to take a reading (1 minute or more)."; }
+      if (/warm-up/.test(e)) { return "Enter the sensor warm-up in seconds (0 or more): how long the sensors get power before each reading."; }
       return e;
     });
     if (gen.errors.length && gen.suggestion && !st.prevModes) {
@@ -923,7 +933,7 @@
   });
   $("gAnother").addEventListener("click", function () {
     work(async function () {
-      if (B.client) { await B.disconnect(); }
+      if (B.client) { await dropOnPurpose(); }
       B.setProfile({ tdcMinutes: cur().tdcMinutes, warmupMs: cur().warmupMs, sensors: [] });
       $("nodeName").value = ""; $("site").value = ""; $("nodeId").value = "";
       st.found = []; st.unknown = []; st.busKnown = {}; st.loaded = null; st.sent = false; st.tested = false;
