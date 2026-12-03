@@ -216,3 +216,4 @@ Start (set up / check an existing node / practice with the fake node / Advanced;
 - `docs/video-script.md`: the demo video script (about 9 min: guided, Advanced, optional real-node clip), word for word, checked against a run of the practice flow.
 - `docs/recording-checklist.md`: recording day setup, order of takes, what to keep out of shot, editing steps.
 - `docs/video-shot-list.md`: the earlier shot list, replaced by the script.
+- `docs/knowledge-transfer.md`: what this project learned, written for the earlier Modbus project (Dragino node behaviour, app pattern, testing, publishing, decisions).
