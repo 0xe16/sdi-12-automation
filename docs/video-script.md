@@ -40,6 +40,7 @@ This script replaces `docs/video-shot-list.md`. The wording on screen was checke
 
 **7.** Click **Name its values** on that note. Type `dielectric_permittivity`, `temperature_C` and `bulk_EC_uS_cm` in the three boxes, then click **Save this sensor type**. Point at "added sensors 1, 2 and 3".
 > The app took a reading and shows each number the sensor sends. You just give each number a short name. These names become the data keys in ThingsBoard, so use the same names on every node.
+> Under each name it asks whether that reading could ever go above a certain number. For these soil sensors the limits are far above anything they read, so we leave the boxes empty. If yours could, tick it, and the app makes room for it.
 > All three sensors are added. The app remembers this type from now on, and saves it inside the setup file, so other people get it too.
 
 **8.** Point at the wiring card, then click **Find sensor**. Point at "Found METER SLYX14 … It is now sensor 4."
@@ -98,7 +99,7 @@ This script replaces `docs/video-shot-list.md`. The wording on screen was checke
 > Scan bus asks each number who's there and tests how each sensor can be read. Results are shown first and only added when you say so.
 
 **23.** Open **Sensor models**, click a model to show its editor, then close it.
-> The sensor types you've named are listed here. You can edit, copy or delete them, or make a new one by hand, and they travel with every setup file.
+> The sensor types you've named are listed here. You can edit or delete them, or make a new one by hand, and they travel with every setup file.
 
 **24. Config panel.** Scroll the AT command list slowly. Point at "payload 33/242 B, slots 9/15", then at **Read + diff / Push + verify / Verify** at the bottom.
 > These are the exact AT commands the app sends, with the data size and the fifteen command slots the node has. Read plus diff compares them with what's on the node. Push plus verify sends them and reads everything back.

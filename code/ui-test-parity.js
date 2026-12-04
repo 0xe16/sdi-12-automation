@@ -402,11 +402,12 @@ var BLE_MOCK = function (deveui) {
     assert.ok(j.models && j.models.TER12, "saved inside the config file");
   });
 
-  await check("[Sensors] Model editor: copy a saved one, add/remove fields and padding, edit, delete", async function () {
+  await check("[Sensors] Model editor: edit a saved one (a new key saves a new model), add/remove fields and padding, delete", async function () {
     await fresh();
     await page.click("#modelsBox summary");
-    await page.click("#modelRows tr:first-child button:has-text('Copy to edit')");
-    assert.strictEqual(await page.inputValue("#learnKey"), "SOLYX14_COPY");
+    assert.strictEqual(await page.locator("#modelRows button:has-text('Copy to edit')").count(), 0, "no Copy to edit (removed 2026-12-04)");
+    await page.click("#modelRows tr:first-child .editModel");
+    await page.fill("#learnKey", "SOLYX14_COPY");
     var n = await rows("#learnRows tr");
     await page.click("#learnAddField");
     await page.click("#learnAddPad");
@@ -415,7 +416,8 @@ var BLE_MOCK = function (deveui) {
     assert.strictEqual(await rows("#learnRows tr"), n + 1, "field removed");
     await page.fill("#learnRows tr:last-child input[type=text]", "extra");
     await page.click("#learnSave");
-    await textMatches("#scanMsg", "Saved model SOLYX14_COPY");
+    await textMatches("#scanMsg", "Saved new model SOLYX14_COPY");
+    assert.ok(/solyx14/i.test(await txt("#modelRows tr:first-child")), "the original stays");
     await page.click("#modelRows tr:last-child .editModel");
     assert.ok(/Edit model/.test(await txt("#learnMode")));
     await page.click("#learnCancel");

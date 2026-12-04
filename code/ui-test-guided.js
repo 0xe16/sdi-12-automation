@@ -148,6 +148,9 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     assert.ok(/Sensors 1, 2 and 3 \(METER SLYX14\) are a type this app doesn't know yet/.test(uk), uk);
     assert.ok(/Sensor 5 \(METER TER12\)/.test(uk), uk);
     await page.click("#gUnknownList button[aria-label*='SLYX14']");
+    var lr = await txt("#gLearnRows");
+    assert.ok(/ever go above 327\.67\?/.test(lr) && /ever go above 3,276\.7\?/.test(lr) && /ever go above 32,767\?/.test(lr) && !/byte/i.test(lr), lr);
+    await page.check("#gLearnRows tr:nth-child(3) .g-learnbig input");   // EC could go higher: 4 bytes
     var names = ["dielectric_permittivity", "temperature_C", "bulk_EC_uS_cm"];
     for (var i = 0; i < 3; i++) { await page.fill("#gLearnRows tr:nth-child(" + (i + 1) + ") input", names[i]); }
     await page.click("#gLearnSave");

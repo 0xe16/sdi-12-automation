@@ -638,7 +638,18 @@
       tr.appendChild(el("td", null, (f.seen || []).join(", ")));
       var td = el("td"), inp = el("input", { type: "text", "aria-label": "Name of value " + (i + 1) });
       inp.value = f.name; inp.addEventListener("input", function () { f.name = inp.value.trim(); learnCheck(notes); });
-      td.appendChild(inp); tr.appendChild(td);
+      td.appendChild(inp);
+      // Could a reading go above the 2-byte limit? Yes = 4 bytes (decided 2026-12-04, option A: a plain question
+      // about the sensor; "bytes" never shown). Not asked when 2 bytes can't hold this reading anyway.
+      if (f.bigAsk === undefined) { f.bigAsk = f.bytes === 2; }
+      if (f.bigAsk) {
+        var q = el("label", { "class": "g-learnbig" }), cb = el("input", { type: "checkbox" });
+        cb.checked = f.bytes === 4;
+        cb.addEventListener("change", function () { f.bytes = cb.checked ? 4 : 2; learnCheck(notes); });
+        q.appendChild(cb); q.appendChild(document.createTextNode(" Could this reading ever go above " + fieldMaxText({ bytes: 2, signed: f.signed, div: f.div }) + "?"));
+        td.appendChild(q);
+      }
+      tr.appendChild(td);
       tb.appendChild(tr);
     });
     learnCheck(notes);
