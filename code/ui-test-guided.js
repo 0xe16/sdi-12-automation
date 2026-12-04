@@ -457,6 +457,31 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     assert.ok(r.serialFits, "the serial is not cut off");
   });
 
+  for (const w of [1280, 390]) {
+    await check("Advanced Sensor models (" + w + " px): each model a block: name on one line, buttons on one line, nothing overlapping", async function () {
+      await fresh({ width: w });
+      await page.click("#tabAdvanced");
+      await page.evaluate(function () { document.getElementById("modelsBox").open = true; });
+      var r = await page.evaluate(function () {
+        var out = [], tr = document.querySelector("#modelRows tr"), tds = tr.children;
+        if (getComputedStyle(document.getElementById("modelRows").parentNode.querySelector("thead")).display !== "none") { out.push("header shown"); }
+        var name = tds[1], lh = parseFloat(getComputedStyle(name).lineHeight) || 20;
+        if (name.getBoundingClientRect().height > lh * 1.5) { out.push("model name wraps: " + name.textContent); }
+        var btns = Array.prototype.slice.call(tds[4].querySelectorAll("button"));
+        btns.forEach(function (b) { if (b.getBoundingClientRect().height > 50) { out.push("button text wraps: " + b.textContent); } });
+        var boxes = [tds[0], tds[1], tds[2], tds[3]].concat(btns).map(function (e) { return e.getBoundingClientRect(); });
+        for (var a = 0; a < boxes.length; a++) { for (var c = a + 1; c < boxes.length; c++) {
+          var p = boxes[a], q = boxes[c];
+          if (p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1) { out.push("overlap " + a + "/" + c); }
+        } }
+        if (!btns.some(function (b) { return /Edit/.test(b.textContent); }) || btns.some(function (b) { return /Copy/.test(b.textContent); })) { out.push("buttons: " + btns.map(function (b) { return b.textContent; })); }
+        if (document.documentElement.scrollWidth > window.innerWidth) { out.push("page scrolls sideways"); }
+        return out;
+      });
+      assert.deepStrictEqual(r, []);
+    });
+  }
+
   async function fitsScreen(w, h) {
     await fresh({ width: w });
     await page.setViewportSize({ width: w, height: h });

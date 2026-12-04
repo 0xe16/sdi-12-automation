@@ -60,6 +60,25 @@
 #advanced #scanBox, #advanced #modelsBox, #advanced #diffWrap { overflow-x: auto; }
 #advanced #scanRows select { max-width: none; }
 
+/* Sensor models (decided 2026-12-04): each model is a small block instead of a squeezed table row.
+   Line 1: model name and how it was made (full width).  Line 2: key, with the buttons on the right.
+   Then the fields written out (words not split) and DATACONV, in small text. */
+#advanced table:has(> #modelRows) { display: block; width: 100%; }
+#advanced table:has(> #modelRows) > thead { display: none; }
+#advanced #modelRows { display: block; }
+#advanced #modelRows tr { display: grid; grid-template-columns: minmax(0,1fr) auto; grid-template-areas: "model model" "key btns" "fields fields" "conv conv";
+  gap: 2px 10px; padding: 10px 0; border-bottom: 1px solid var(--g-line); }
+#advanced #modelRows td { display: block; border: 0; padding: 0; min-width: 0; overflow-wrap: normal; word-break: normal; }
+#advanced #modelRows td[colspan] { grid-column: 1 / -1; }
+#advanced #modelRows td:nth-child(1):not([colspan]) { grid-area: key; align-self: center; font-size: 13px; color: var(--g-muted); }
+#advanced #modelRows td:nth-child(1):not([colspan])::before { content: "key "; font-family: inherit; }
+#advanced #modelRows td:nth-child(2) { grid-area: model; font-weight: 600; }
+#advanced #modelRows td:nth-child(3) { grid-area: conv; font-size: 13px; color: var(--g-muted); }
+#advanced #modelRows td:nth-child(3)::before { content: "DATACONV "; }
+#advanced #modelRows td:nth-child(4) { grid-area: fields; font-size: 14px; overflow-wrap: anywhere; }
+#advanced #modelRows td:nth-child(5) { grid-area: btns; display: flex; gap: 6px; align-items: flex-start; flex-wrap: wrap; justify-content: flex-end; }
+#advanced #modelRows td:nth-child(5) button { white-space: nowrap; margin: 0; }
+
 /* Sensor table, option B: each sensor on two lines so the larger controls fit the panel.
    Line 1: number, model, serial, read mode.  Line 2: ttt and values, re-address, remove. */
 #advanced table:has(> #sensorRows) > thead { display: none; }
