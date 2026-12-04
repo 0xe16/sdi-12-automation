@@ -5,7 +5,7 @@ About 9 minutes, for every audience: field techs and students, lab staff, and ot
 This script replaces `docs/video-shot-list.md`. The wording on screen was checked against an automated run of the practice flow (2026-12-02; redone 2026-12-04 after built-in sensor types were removed).
 
 **Good to know before you read it:**
-- **The practice node is fast.** Each step finishes in a second or two, so there's nothing to cut. Pause on each screen for as long as its narration takes. The app's time hints ("about 1–2 minutes", "about 25 s") describe a real node, and the narration says so.
+- **The practice node is fast.** Each step finishes in a second or two, so there's nothing to cut. Pause on each screen for as long as its narration takes. In practice mode the app's time hints say "on a real node" ("On a real node this takes about 1–2 minutes", "on a real node about 25 s"), matching the narration.
 - **Timings** are a guide for the narration length (about 140 words a minute). The screen should stay on each shot at least that long.
 - Words in **bold** are buttons or labels to click or point at.
 

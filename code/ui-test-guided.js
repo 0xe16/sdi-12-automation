@@ -136,6 +136,8 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     await fresh({ clean: true });
     await page.click("#gStartPractice");
     await onStep("connect");
+    assert.ok(/on a real node about 10 s/.test(await txt("#guided")), "practice: time hints say they are for a real node");
+    assert.ok(/On a real node this takes about 1–2 minutes/.test(await txt("#guided")));
     await page.click("#gConnect");
     await onStep("check");
     await until(function () { return document.getElementById("gCheckBtns").children.length > 0; }, null, 90000);

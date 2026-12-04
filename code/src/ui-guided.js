@@ -252,6 +252,8 @@
       st.loaded = { name: st.file.name, count: st.file.json.sensors.length };
     }
     st.mode = mode; st.practice = practice;
+    // Time hints describe a real node; the practice node is much quicker, so say so (decided 2026-12-04).
+    document.querySelectorAll("#guided .g-time").forEach(function (e) { e.textContent = practice ? e.getAttribute("data-p") : e.getAttribute("data-t"); });
     var connectedKind = B.client ? (B.transport instanceof FakeNode) : null;
     var opened = st.loaded ? "Using the saved setup " + st.loaded.name + " (" + st.loaded.count + " sensor" + (st.loaded.count === 1 ? "" : "s") + "). " : "";
     if (B.client && connectedKind === practice) {
@@ -806,7 +808,7 @@
   }
   function doSend() {
     work(async function () {
-      box("gSendResult", "ok", "Sending… (about 10 s)");
+      box("gSendResult", "ok", st.practice ? "Sending…" : "Sending… (about 10 s)");
       var warnings = await pushCommands(B.client, B.gen.commands, sendProg);
       box("gSendResult", "ok", "Checking every setting…");
       var rows = diffState(await readNodeState(B.client, sendProg), B.gen.expected);
