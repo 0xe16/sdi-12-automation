@@ -64,7 +64,7 @@
   .g-sensor .g-meta { flex:1; min-width:0; } .g-sensor .g-meta small { color:var(--g-muted); display:block; overflow-wrap:anywhere; }
   .g-progress { width:100%; height:12px; accent-color:var(--g-accent); }
   #gLearn { padding:14px; } #gLearn .g-table { table-layout:fixed; } #gLearn .g-table th:nth-child(1) { width:3.5em; } #gLearn .g-table th:nth-child(2) { width:5.5em; }
-  #gLearnRows input { width:100%; min-width:0; } #gLearnRows td { overflow-wrap:anywhere; }
+  #gLearnRows input[type=text] { width:100%; min-width:0; } .g-learnbig { display:flex; gap:8px; align-items:flex-start; margin-top:6px; font-size:.9em; min-height:44px; } .g-learnbig input { width:22px; height:22px; flex:none; margin:2px 0 0; } #gLearnRows td { overflow-wrap:anywhere; }
   .g-bar { height:14px; border-radius:7px; background:var(--g-line); overflow:hidden; } .g-bar > div { height:100%; background:var(--g-accent); }
   table.g-table { border-collapse:collapse; width:100%; } .g-table th, .g-table td { text-align:left; padding:8px; border-bottom:1px solid var(--g-line); }
   .g-table th { font-size:14px; color:var(--g-muted); }
@@ -151,13 +151,13 @@
     </div>
     <div class="g-foot">
       <button class="g-btn sec" data-back>Back</button>
-      <div class="g-row"><span class="g-muted">about 10 s</span><button class="g-btn" id="gConnect">Connect</button></div>
+      <div class="g-row"><span class="g-muted g-time" data-t="about 10 s" data-p="on a real node about 10 s">about 10 s</span><button class="g-btn" id="gConnect">Connect</button></div>
     </div>
   </section>
 
   <section class="g-card" data-step="check" hidden>
     <h1 tabindex="-1">Checking the node</h1>
-    <p class="g-lead">Reading the node's current settings and looking for sensors already connected. This takes about 1–2 minutes.</p>
+    <p class="g-lead">Reading the node's current settings and looking for sensors already connected. <span class="g-time" data-t="This takes about 1–2 minutes." data-p="On a real node this takes about 1–2 minutes.">This takes about 1–2 minutes.</span></p>
     <progress class="g-progress" id="gCheckProg" max="1" value="0"></progress>
     <p id="gCheckNow" class="g-muted"></p>
     <div id="gCheckResult"></div>
@@ -178,7 +178,7 @@
       <li>Sensor ground wire → the <b>GND</b> next to it</li>
       <li>Sensor data wire → <b>SDI-12 DATA</b></li>
     </ol>
-    <div class="g-row"><button class="g-btn" id="gFind">Find sensor</button><span class="g-muted">about 25 s</span></div>
+    <div class="g-row"><button class="g-btn" id="gFind">Find sensor</button><span class="g-muted g-time" data-t="about 25 s" data-p="on a real node about 25 s">about 25 s</span></div>
     <div id="gFindMsg" aria-live="polite"></div>
     <div id="gLearn" class="g-card" hidden>
       <h2 id="gLearnTitle">Name this sensor's values</h2>
@@ -245,7 +245,7 @@
   <section class="g-card" data-step="test" hidden>
     <h1 tabindex="-1">Test reading</h1>
     <p class="g-lead" id="gTestLead">Press the button on the node once (1–3 seconds). The node takes a reading and stores it; this app then checks that reading.</p>
-    <div class="g-row"><button class="g-btn" id="gTestPressed">I pressed the button</button><span class="g-muted">about 30 s</span></div>
+    <div class="g-row"><button class="g-btn" id="gTestPressed">I pressed the button</button><span class="g-muted g-time" data-t="about 30 s" data-p="on a real node about 30 s">about 30 s</span></div>
     <div id="gTestResult" aria-live="polite"></div>
     <div class="g-foot">
       <button class="g-btn sec" data-back>Back</button>

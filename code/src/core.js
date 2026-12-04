@@ -5,8 +5,13 @@ var SLOT_COUNT = 15;          // AT+COMMAND1..F
 var MAX_PAYLOAD_DR3 = 242;    // US915 DR3 (SF7BW125) application payload limit
 var HEADER_BYTES = 3;         // battery (2) + payload version (1)
 
-// Sensor catalog. Adding a sensor type = adding an entry (after bench verification).
-var CATALOG = {
+// Sensor catalog: starts empty (decided 2026-12-04: no built-in sensor types, a clean slate). Every type is
+// learned from a reading, made by hand, or brought in by a setup file, and the browser remembers learned types.
+var CATALOG = {};
+
+// The bench-verified Solyx 14 layout (with its padding slot), kept only for the older reference pages
+// (proof of concept, lite) and the tests. The guided page and the Advanced tab never load it.
+var EXAMPLE_MODELS = {
   solyx14: {
     label: "METER Solyx 14",
     verified: true,
@@ -49,7 +54,23 @@ function encodeValues(m, values) {
   return out.map(function (x) { return ("0" + x.toString(16).toUpperCase()).slice(-2); }).join(" ");
 }
 
-Object.keys(CATALOG).forEach(function (k) { normalizeModel(CATALOG[k]); });
+function useExampleModels() {
+  Object.keys(EXAMPLE_MODELS).forEach(function (k) { CATALOG[k] = normalizeModel(JSON.parse(JSON.stringify(EXAMPLE_MODELS[k]))); });
+}
+
+// Setup files saved before 2026-12-04 name the old built-in Solyx 14 ("solyx14") without carrying its layout.
+// Returns that layout, in the setup-file models format, for each such sensor the file and the catalog lack,
+// so those files still load (decided 2026-12-04). Same fields and padding, so the same commands and config ID.
+function legacyModels(c) {
+  var out = {};
+  ((c && c.sensors) || []).forEach(function (s) {
+    var k = s.model, m = EXAMPLE_MODELS[k];
+    if (!m || CATALOG[k] || (c.models && c.models[k])) { return; }
+    out[k] = { label: m.label, idModel: m.idModel, vendor: "METER", ttt: m.ttt, prefix: m.prefix,
+               fields: JSON.parse(JSON.stringify(m.fields)), sample: m.sample.slice() };
+  });
+  return out;
+}
 
 // ---- Learning a new sensor model from a real reading ----------------------------------
 
@@ -70,6 +91,13 @@ function rangeFits(scaled, bytes, signed) {
   return scaled >= min && scaled <= max;
 }
 
+// Largest value a field can hold once decoded (e.g. 2 bytes, signed, divisor 10 -> 3276.7), as plain text.
+function fieldMaxText(f) {
+  var b = f.bytes || 2, max = f.signed ? Math.pow(2, 8 * b - 1) - 1 : Math.pow(2, 8 * b) - 1, div = f.div || 1;
+  var dec = Math.max(0, Math.round(Math.log10(div)));
+  return (max / div).toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec });
+}
+
 function modelKeyFrom(idModel) {
   var k = String(idModel || "SENSOR").toUpperCase().replace(/[^A-Z0-9]/g, "_").replace(/^([0-9])/, "S$1");
   return k || "SENSOR";
@@ -86,6 +114,8 @@ function proposeModel(det) {
       var div = Math.pow(10, v.decimals);
       var scaled = Math.abs(Math.round(v.value * div));
       return {
+        // 2 bytes when ten times this reading still fits, else 4. The guided naming step asks whether a reading
+        // could ever go above the 2-byte limit and switches to 4 on yes (decided 2026-12-04).
         name: "value" + (i + 1), bytes: rangeFits(scaled * 10, 2, true) ? 2 : 4, signed: true, div: div,
         decimals: v.decimals, seen: [v.value]
       };
@@ -1288,7 +1318,12 @@ async function pushCommands(client, commands, progress) {
   for (var i = 0; i < commands.length; i++) {
     var r = await client.command(commands[i]);
     if (!r.ok) { throw new Error(commands[i] + " failed: " + r.raw.join(" | ")); }
-    r.warnings.forEach(function (w) { warnings.push(commands[i] + ": " + w); });
+    r.warnings.forEach(function (w) {
+      // The node prints this after AT+DR even when AT+ADR=0 was just sent (bench 2026-12-02): say so plainly.
+      if (/^AT\+DR=/.test(commands[i]) && /Take effect after AT\+ADR=0/i.test(w) && commands.slice(0, i).indexOf("AT+ADR=0") >= 0) {
+        warnings.push("Data rate: the node reminds you that automatic data rate must be off (AT+ADR=0). The app already turned it off, so there is nothing to do.");
+      } else { warnings.push(commands[i] + ": " + w); }
+    });
     if (progress) { progress(i + 1, commands.length, commands[i]); }
   }
   return warnings;
@@ -1296,7 +1331,7 @@ async function pushCommands(client, commands, progress) {
 
 if (typeof module !== "undefined") {
   module.exports = {
-    CATALOG: CATALOG, generateConfig: generateConfig, buildSlots: buildSlots, validateProfile: validateProfile,
+    CATALOG: CATALOG, EXAMPLE_MODELS: EXAMPLE_MODELS, useExampleModels: useExampleModels, legacyModels: legacyModels, fieldMaxText: fieldMaxText, generateConfig: generateConfig, buildSlots: buildSlots, validateProfile: validateProfile,
     AtClient: AtClient, FakeNode: FakeNode, readNodeState: readNodeState, diffState: diffState, summarize: summarize,
     pushCommands: pushCommands, isEmptyReply: isEmptyReply, slotName: slotName, sleep: sleep, setFormatterTemplate: function (t) { FORMATTER_TEMPLATE = t; },
     readFirmware: readFirmware, parseVersion: parseVersion, versionAtLeast: versionAtLeast,

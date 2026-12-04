@@ -1,5 +1,6 @@
 (function () {
   "use strict";
+  useExampleModels();   // older reference page: keeps the Solyx 14 example as a built-in type
   var $ = function (id) { return document.getElementById(id); };
   FORMATTER_TEMPLATE = $("formatterTpl").textContent;
 

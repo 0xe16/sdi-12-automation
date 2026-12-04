@@ -9,6 +9,7 @@ var path = require("path"), assert = require("assert"), fs = require("fs"), play
 var GUIDED = process.env.PARITY_TARGET === "guided";
 var PAGE = "file://" + path.join(__dirname, GUIDED ? "sdi12-node-setup.html" : "sdi12-node-setup-v3.html");
 var FAKE_PIN = "123456";
+var SEED = require("./test-seed.js");   // a browser that has learned the Solyx 14 already
 var FAKE_DEVEUI = "A840410000000000";   // fake: never put a real DevEUI here
 
 // Pretend Web Bluetooth: requestDevice() returns a device whose FFE1 characteristic feeds a FakeNode.
@@ -89,7 +90,7 @@ var BLE_MOCK = function (deveui) {
     page.on("pageerror", function (e) { errors.push(e.message); });
     page.on("dialog", function (d) { dialogs.push(d.message()); if (dismissNext) { dismissNext = false; d.dismiss(); } else { d.accept(); } });
     await page.goto(PAGE);
-    if (!o.keepStorage) { await page.evaluate(function () { localStorage.clear(); }); await page.reload(); }
+    if (!o.keepStorage) { await page.evaluate(function (seed) { localStorage.clear(); if (seed) { localStorage.setItem("sdi12.models", seed); } }, o.clean ? "" : SEED); await page.reload(); }
     if (GUIDED) { await page.click("#tabAdvanced"); }
   }
   async function check(name, fn) {
@@ -401,11 +402,12 @@ var BLE_MOCK = function (deveui) {
     assert.ok(j.models && j.models.TER12, "saved inside the config file");
   });
 
-  await check("[Sensors] Model editor: copy a built-in, add/remove fields and padding, edit, delete", async function () {
+  await check("[Sensors] Model editor: edit a saved one (a new key saves a new model), add/remove fields and padding, delete", async function () {
     await fresh();
     await page.click("#modelsBox summary");
-    await page.click("#modelRows tr:first-child button:has-text('Copy to edit')");
-    assert.strictEqual(await page.inputValue("#learnKey"), "SOLYX14_COPY");
+    assert.strictEqual(await page.locator("#modelRows button:has-text('Copy to edit')").count(), 0, "no Copy to edit (removed 2026-12-04)");
+    await page.click("#modelRows tr:first-child .editModel");
+    await page.fill("#learnKey", "SOLYX14_COPY");
     var n = await rows("#learnRows tr");
     await page.click("#learnAddField");
     await page.click("#learnAddPad");
@@ -414,12 +416,23 @@ var BLE_MOCK = function (deveui) {
     assert.strictEqual(await rows("#learnRows tr"), n + 1, "field removed");
     await page.fill("#learnRows tr:last-child input[type=text]", "extra");
     await page.click("#learnSave");
-    await textMatches("#scanMsg", "Saved model SOLYX14_COPY");
+    await textMatches("#scanMsg", "Saved new model SOLYX14_COPY");
+    assert.ok(/solyx14/i.test(await txt("#modelRows tr:first-child")), "the original stays");
     await page.click("#modelRows tr:last-child .editModel");
     assert.ok(/Edit model/.test(await txt("#learnMode")));
     await page.click("#learnCancel");
     await page.click("#modelRows tr:last-child button:has-text('Delete')");
     assert.ok(!/SOLYX14_COPY/.test(await txt("#modelRows")), "deleted");
+  });
+
+  await check("[Sensors] No built-in sensor types: a new browser starts with none, and Add sensor by hand says what to do", async function () {
+    await fresh({ clean: true });
+    await page.click("#modelsBox summary");
+    assert.strictEqual(await txt("#modelCount"), "0");
+    assert.ok(/No sensor types yet/.test(await txt("#modelRows")));
+    await page.click("#addSensor");
+    await textMatches("#scanMsg", "No sensor types yet");
+    assert.strictEqual(await rows("#sensorRows tr"), 0, "nothing added");
   });
 
   await check("[Sensors] Model editor: create a model by hand without a sensor", async function () {

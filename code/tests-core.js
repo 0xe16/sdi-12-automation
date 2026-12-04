@@ -3,6 +3,8 @@ var fs = require("fs");
 var assert = require("assert");
 var core = require("./src/core.js");
 core.setFormatterTemplate(fs.readFileSync(__dirname + "/src/formatter-master.js", "utf8"));
+// The catalog starts empty in the app; these tests use the bench-verified Solyx 14 example.
+core.useExampleModels();
 
 var passed = 0;
 var pending = [];
@@ -33,6 +35,36 @@ test("three concurrent Solyx 14s reproduce the verified bench config exactly", f
     "AT+ADR=0", "AT+DR=3"
   ]);
   assert.deepStrictEqual(c.budget, { bytes: 27, limit: 242, slotsUsed: 6, slotLimit: 15 });
+});
+
+test("an old setup file naming the former built-in solyx14 (no models inside) still loads, with the same commands and config ID", function () {
+  var before = core.generateConfig(three);
+  var saved = core.CATALOG.solyx14; delete core.CATALOG.solyx14;          // a clean browser: no sensor types
+  try {
+    var legacy = core.legacyModels(three);
+    assert.deepStrictEqual(Object.keys(legacy), ["solyx14"]);
+    assert.deepStrictEqual(core.importModels(legacy), ["solyx14"]);
+    var after = core.generateConfig(three);
+    assert.deepStrictEqual(after.commands, before.commands);
+    assert.strictEqual(after.configId, before.configId);
+    assert.deepStrictEqual(core.legacyModels(three), {}, "nothing more to add once known");
+    assert.deepStrictEqual(core.legacyModels({ sensors: [{ model: "TER12" }] }), {}, "only the former built-in");
+  } finally { core.CATALOG.solyx14 = saved; }
+});
+
+test("fieldMaxText: the largest decoded value a field holds", function () {
+  assert.strictEqual(core.fieldMaxText({ bytes: 2, signed: true, div: 10 }), "3,276.7");
+  assert.strictEqual(core.fieldMaxText({ bytes: 2, signed: true, div: 100 }), "327.67");
+  assert.strictEqual(core.fieldMaxText({ bytes: 2, signed: false, div: 1 }), "65,535");
+  assert.strictEqual(core.fieldMaxText({ bytes: 4, signed: true, div: 1 }), "2,147,483,647");
+});
+
+test("push: the node's ADR reminder after AT+DR=3 is reworded plainly when ADR=0 was sent first", async function () {
+  var stub = { command: function (c) { return Promise.resolve({ ok: true, reply: "", raw: [], warnings: /^AT\+DR=/.test(c) ? ["Attention:Take effect after AT+ADR=0"] : [] }); } };
+  var w = await core.pushCommands(stub, ["AT+ADR=0", "AT+DR=3"]);
+  assert.deepStrictEqual(w, ["Data rate: the node reminds you that automatic data rate must be off (AT+ADR=0). The app already turned it off, so there is nothing to do."]);
+  w = await core.pushCommands(stub, ["AT+DR=3"]);
+  assert.deepStrictEqual(w, ["AT+DR=3: Attention:Take effect after AT+ADR=0"], "kept as is when ADR=0 was not sent");
 });
 
 test("ADR=0 is sent before DR=3", function () {

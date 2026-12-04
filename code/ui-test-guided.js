@@ -22,7 +22,7 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     page.on("pageerror", function (e) { errors.push(e.message); });
     page.on("dialog", function (d) { dialogs.push(d.message()); d.accept(); });
     await page.goto(PAGE);
-    await page.evaluate(function () { localStorage.clear(); }); await page.reload();
+    await page.evaluate(function (seed) { localStorage.clear(); if (seed) { localStorage.setItem("sdi12.models", seed); } }, o.clean ? "" : require("./test-seed.js")); await page.reload();
   }
   async function check(name, fn) {
     try { await fn(); assert.deepStrictEqual(errors, [], "page errors"); passed++; console.log("PASS  " + name); }
@@ -130,6 +130,50 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     var c = await download("#gPaperConfig");
     assert.strictEqual(JSON.parse(c.text).sensors.length, 5);
     assert.ok(c.text.indexOf("123456") < 0, "no PIN in the setup file");
+  });
+
+  await check("clean slate: no sensor types at first; naming the Solyx values once adds all three, then Find sensor knows the type", async function () {
+    await fresh({ clean: true });
+    await page.click("#gStartPractice");
+    await onStep("connect");
+    assert.ok(/on a real node about 10 s/.test(await txt("#guided")), "practice: time hints say they are for a real node");
+    assert.ok(/On a real node this takes about 1–2 minutes/.test(await txt("#guided")));
+    await page.click("#gConnect");
+    await onStep("check");
+    await until(function () { return document.getElementById("gCheckBtns").children.length > 0; }, null, 90000);
+    var res = await txt("#gCheckResult");
+    assert.ok(/Sensor 1: a sensor type this app doesn't know yet/.test(res), res.slice(0, 300));
+    await page.click("#gCheckBtns button:has-text('Keep these sensors')");
+    await onStep("sensors");
+    assert.ok(/\(0 of up to 9\)/.test(await txt("#gCount")));
+    var uk = await txt("#gUnknownList");
+    assert.ok(/Sensors 1, 2 and 3 \(METER SLYX14\) are a type this app doesn't know yet/.test(uk), uk);
+    assert.ok(/Sensor 5 \(METER TER12\)/.test(uk), uk);
+    await page.click("#gUnknownList button[aria-label*='SLYX14']");
+    var lr = await txt("#gLearnRows");
+    assert.ok(/ever go above 327\.67\?/.test(lr) && /ever go above 3,276\.7\?/.test(lr) && /ever go above 32,767\?/.test(lr) && !/byte/i.test(lr), lr);
+    await page.check("#gLearnRows tr:nth-child(3) .g-learnbig input");   // EC could go higher: 4 bytes
+    var names = ["dielectric_permittivity", "temperature_C", "bulk_EC_uS_cm"];
+    for (var i = 0; i < 3; i++) { await page.fill("#gLearnRows tr:nth-child(" + (i + 1) + ") input", names[i]); }
+    await page.click("#gLearnSave");
+    await textMatches("#gFindMsg", "added sensors 1, 2 and 3");
+    assert.ok(/\(3 of up to 9\)/.test(await txt("#gCount")));
+    assert.ok(!/SLYX14/.test(await txt("#gUnknownList")), "Solyx note gone");
+    await page.click("#gFind");
+    await textMatches("#gFindMsg", "It is now sensor 4", 90000);
+    await page.click("#gSensorsDone");
+    await onStep("review");
+    await page.fill("#gNodeName", "Clean-01");
+    await page.click("#gReviewNext");
+    await onStep("send");
+    await page.click("#gSendGo");
+    await textMatches("#gSendResult", "All 51 settings saved and checked", 90000);
+    await page.click("#gSendBtns button");
+    await onStep("test");
+    await page.click("#gTestPressed");
+    await textMatches("#gTestResult", "The test reading looks right", 30000);
+    var t = await txt("#gTestResult");
+    assert.ok(/SLYX14_1_dielectric_permittivity1\.19/.test(t) && /SLYX14_3_bulk_EC_uS_cm0/.test(t), t.slice(0, 400));
   });
 
   await check("practice: a leftover slot makes the test reading too long, and the app says why", async function () {
@@ -414,6 +458,31 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     assert.ok(r.sameLine, "Set on the same line as its address picker");
     assert.ok(r.serialFits, "the serial is not cut off");
   });
+
+  for (const w of [1280, 390]) {
+    await check("Advanced Sensor models (" + w + " px): each model a block: name on one line, buttons on one line, nothing overlapping", async function () {
+      await fresh({ width: w });
+      await page.click("#tabAdvanced");
+      await page.evaluate(function () { document.getElementById("modelsBox").open = true; });
+      var r = await page.evaluate(function () {
+        var out = [], tr = document.querySelector("#modelRows tr"), tds = tr.children;
+        if (getComputedStyle(document.getElementById("modelRows").parentNode.querySelector("thead")).display !== "none") { out.push("header shown"); }
+        var name = tds[1], lh = parseFloat(getComputedStyle(name).lineHeight) || 20;
+        if (name.getBoundingClientRect().height > lh * 1.5) { out.push("model name wraps: " + name.textContent); }
+        var btns = Array.prototype.slice.call(tds[4].querySelectorAll("button"));
+        btns.forEach(function (b) { if (b.getBoundingClientRect().height > 50) { out.push("button text wraps: " + b.textContent); } });
+        var boxes = [tds[0], tds[1], tds[2], tds[3]].concat(btns).map(function (e) { return e.getBoundingClientRect(); });
+        for (var a = 0; a < boxes.length; a++) { for (var c = a + 1; c < boxes.length; c++) {
+          var p = boxes[a], q = boxes[c];
+          if (p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1) { out.push("overlap " + a + "/" + c); }
+        } }
+        if (!btns.some(function (b) { return /Edit/.test(b.textContent); }) || btns.some(function (b) { return /Copy/.test(b.textContent); })) { out.push("buttons: " + btns.map(function (b) { return b.textContent; })); }
+        if (document.documentElement.scrollWidth > window.innerWidth) { out.push("page scrolls sideways"); }
+        return out;
+      });
+      assert.deepStrictEqual(r, []);
+    });
+  }
 
   async function fitsScreen(w, h) {
     await fresh({ width: w });

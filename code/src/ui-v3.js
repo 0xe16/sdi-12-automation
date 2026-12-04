@@ -101,6 +101,7 @@
     var tb = $("modelRows"); tb.textContent = "";
     var keys = Object.keys(CATALOG);
     $("modelCount").textContent = String(keys.length);
+    if (!keys.length) { var none = el("tr"); none.appendChild(el("td", { colspan: "5" }, "No sensor types yet. Learn one from a sensor (Scan bus, then Learn), or press New model (by hand).")); tb.appendChild(none); }
     keys.forEach(function (k) {
       var m = CATALOG[k], tr = el("tr");
       tr.appendChild(el("td", { "class": "mono" }, k));
@@ -121,11 +122,7 @@
           logLine("i", "Deleted sensor model " + k + ".");
         });
         td.appendChild(b);
-      } else {
-        var cp = el("button", null, "Copy to edit");
-        cp.addEventListener("click", function () { openEditor(draftFromModel(k, true), "New model (copy of " + k + ")"); });
-        td.appendChild(cp);
-      }
+      }   // Copy to edit removed (2026-12-04): Edit with a new key already saves a separate model.
       tr.appendChild(td); tb.appendChild(tr);
     });
   }
@@ -211,10 +208,13 @@
     syncDraft();
     var rows = $("learnRows").children;
     draft.fields.forEach(function (f, i) {
-      var pv = rows[i].querySelector(".preview");
-      if (f.pad || !f.seen || !f.seen.length) { pv.textContent = ""; return; }
+      var pv = rows[i].querySelector(".preview"), sb = rows[i].querySelector("select");
+      if (sb && !f.pad) { sb.title = "Largest value: " + fieldMaxText(f); }
+      if (f.pad) { pv.textContent = ""; return; }
+      var maxT = "max " + fieldMaxText(f);   // largest value these bytes hold (decided 2026-12-04)
+      if (!f.seen || !f.seen.length) { pv.textContent = maxT; pv.title = ""; return; }
       var last = f.seen[f.seen.length - 1], raw = Math.round(last * Math.pow(10, f.decimals));
-      pv.textContent = String(raw / f.div); pv.title = raw + " / " + f.div;
+      pv.textContent = String(raw / f.div) + " (" + maxT + ")"; pv.title = raw + " / " + f.div;
     });
     var c = checkModel(draft), box = $("learnMsg"); box.textContent = "";
     if (draft.editing && draft.key !== draft.originalKey) { c.warnings.push("Key changed: this saves a new model " + draft.key + "; " + draft.originalKey + " stays as it is."); }
@@ -261,7 +261,7 @@
     }
     closeLearn(); renderModels(); renderScanBox(); renderSensors(); refresh();
     var m = CATALOG[key];
-    msg("scanMsg", force && c.errors.length ? "warn" : "ok", (d.editing ? "Updated" : "Saved") + " model " + key + " (DATACONV " + m.dataconv + ", " + m.bytes + " bytes)" +
+    msg("scanMsg", force && c.errors.length ? "warn" : "ok", (d.editing ? (key === d.originalKey ? "Updated" : "Saved new") : "Saved") + " model " + key + " (DATACONV " + m.dataconv + ", " + m.bytes + " bytes)" +
       (added ? " and added the sensor at " + d.address + "." : (!d.manual && d.address !== undefined ? ". Give the sensor an address in 1-" + maxAddress() + " to use it." : ".")) +
       (d.idModel ? " Sensors reporting " + d.idModel + " are now recognized." : ""));
   }
@@ -341,6 +341,7 @@
     var free = freeAddresses();
     if (!free.length) { msg("scanMsg", "bad", "All addresses 1-" + maxAddress() + " are in the table."); return; }
     var k = Object.keys(CATALOG)[0], m = CATALOG[k];
+    if (!m) { msg("scanMsg", "bad", "No sensor types yet. Learn one from a sensor (Scan bus, then Learn) or make one with New model (by hand) under Sensor models first."); return; }
     profile.sensors.push({ address: free[0], model: k, mode: "concurrent", ttt: m.ttt, values: m.returns.length, manual: true });
     renderSensors(); refresh();
     logLine("i", "Added a sensor by hand at address " + free[0] + " (" + m.label + "). Pick the model, address and read mode in the table.");
@@ -425,7 +426,7 @@
              models: exportModels(profile.sensors.map(function (s) { return s.model; })) };
   }
   function applyConfig(c, label) {
-    var got = importModels(c.models || {});
+    var got = importModels(Object.assign(legacyModels(c), c.models || {}));
     if (got.length) { libSave(got); renderModels(); }
     var unknown = (c.sensors || []).filter(function (s) { return !CATALOG[s.model]; }).map(function (s) { return s.model; });
     if (unknown.length) { throw new Error("unknown sensor models " + unknown.join(", ") + " (not included)"); }
@@ -814,11 +815,11 @@
       var warnings = await pushCommands(client, gen.commands, function (done, total) { progress(done, total); });
       var id = gen.configId;
       if (quick()) {
-        msg("cfgMsg", "ok", "Pushed " + gen.commands.length + " commands (config " + id + "). Quick mode: not read back; press Verify to check." + (warnings.length ? " Node warnings: " + warnings.join(" | ") : ""));
+        msg("cfgMsg", "ok", "Pushed " + gen.commands.length + " commands (config " + id + "). Quick mode: not read back; press Verify to check." + (warnings.length ? " Node notes: " + warnings.join(" | ") : ""));
         return;
       }
       var rows = await readAndDiff(), bad = rows.filter(function (r) { return r.status !== "ok"; });
-      var note = warnings.length ? " Node warnings: " + warnings.join(" | ") : "";
+      var note = warnings.length ? " Node notes: " + warnings.join(" | ") : "";
       msg("cfgMsg", bad.length ? "bad" : "ok", bad.length ? "Pushed " + gen.commands.length + " commands (config " + id + "); " + bad.length + " settings do not read back." + note : "Pushed " + gen.commands.length + " commands (config " + id + "). Read back: all " + rows.length + " match." + note);
     });
   });
