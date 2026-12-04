@@ -178,9 +178,9 @@
   body:has(> #advanced:not([hidden])) > .g-header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding: 4px 16px; }
   body:has(> #advanced:not([hidden])) .g-head-row { display: contents; }
   body:has(> #advanced:not([hidden])) .g-logo { height: 34px; }
-  body:has(> #advanced:not([hidden])) .g-tabs { order: 3; background: transparent; padding: 0; gap: 6px; }
-  body:has(> #advanced:not([hidden])) .g-tabs button { color: #512178; border: 2px solid #512178; border-radius: 999px; padding: 0 16px; min-height: 40px; }
-  body:has(> #advanced:not([hidden])) .g-tabs button[aria-selected=true] { background: #512178; color: #fff; }
+  body:has(> #advanced:not([hidden])) .g-tabs { order: 3; background: transparent; padding: 0; gap: 6px; border-top: 0; }
+  body:has(> #advanced:not([hidden])) .g-tabs button { color: #fff; border: 2px solid #fff; border-radius: 999px; padding: 0 16px; min-height: 40px; }
+  body:has(> #advanced:not([hidden])) .g-tabs button[aria-selected=true] { background: #fff; color: #512178; }
   body:has(> #advanced:not([hidden])) .g-pill { order: 4; }
   body:has(> #advanced:not([hidden])) #gLink { order: 5; flex: 1 0 100%; margin: 0 -16px -4px; }
   /* B. Connection bar on one line: tighter spacing, a shorter PIN box, and the status text shortened with "…" when

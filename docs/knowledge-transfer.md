@@ -147,7 +147,7 @@ Seen on an SDI-12-LB, US915, firmware v1.3.2. Check each item on the Modbus node
 - **Platforms:** Chrome and Edge on desktop and Android only. Web Bluetooth doesn't work on iPhone or iPad; that was deferred.
 - **Accessibility:** WCAG 2.2 AA basics. That means full keyboard use, labelled controls, progress announced to screen readers, 4.5:1 contrast and 44 px touch targets. The one exception is 36 px controls on the Advanced tab on short wide screens.
 - **Language:** English only.
-- **Branding:** ECU Water Resources Center. A white header with the logo, a gold line on top, a purple tab bar, purple `#512178` for buttons and focus outlines, and gold `#FCC512` as an accent only, never for text.
+- **Branding:** ECU Water Resources Center. A purple header with the reversed (white) logo, a gold line on top, the purple carried into the tab bar, purple `#512178` for buttons and focus outlines, and gold `#FCC512` as an accent only, never for text.
 - **Repo:** made public on 2026-12-02 with no licence (all rights reserved) and the ECU logo kept. Whether ECU's brand guidelines allow this use is not verified.
 - **Deferred:** other regions and network servers, a "lab pack" of sensor types per lab, sharing sensor types between labs (for now they travel inside setup files), and a move to a bundler.
 - **Demo video:** about 9 minutes for every audience, in the user's own voice. The script is `docs/video-script.md` and the recording checklist is `docs/recording-checklist.md`. Practice mode is fast, so there are no waits to cut.

@@ -574,7 +574,7 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     await page.click("[data-step=connect] [data-back]");
     await page.click("#gStartSetup");
     assert.deepStrictEqual(await contrastProblems(), [], "dark mode");
-    assert.strictEqual(await page.evaluate(function () { return getComputedStyle(document.querySelector(".g-header")).backgroundColor; }), "rgb(255, 255, 255)", "header stays white for the logo");
+    assert.strictEqual(await page.evaluate(function () { return getComputedStyle(document.querySelector(".g-header")).backgroundColor; }), "rgb(81, 33, 120)", "header stays ECU purple for the white logo (its cut-out letters show the purple)");
     await page.emulateMedia({ colorScheme: "light" });
   });
 
