@@ -1,13 +1,12 @@
-# Builds the tool and publishes it to GitHub Pages.
-# For now it runs only when started by hand (Actions tab > Publish to GitHub Pages > Run workflow),
-# because Pages is not switched on yet and every run would fail.
-# To publish automatically on every push to main later, add back:
-#   push:
-#     branches: [main]
-# One-time setup: repo Settings > Pages > Source: "GitHub Actions" (needs GitHub Pro for a private repo).
+# Builds the tool and publishes it to GitHub Pages (https://0xe16.github.io/sdi-12-automation/).
+# Runs on every push to main (e.g. a merged pull request), and by hand from the Actions tab
+# (Publish to GitHub Pages > Run workflow). The repo is public, so Pages needs no paid plan.
+# One-time setup (already done): repo Settings > Pages > Source: "GitHub Actions".
 name: Publish to GitHub Pages
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
