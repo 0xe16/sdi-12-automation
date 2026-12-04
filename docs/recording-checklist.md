@@ -14,7 +14,7 @@ For the demo video in `docs/video-script.md`. Tick as you go.
 
 ## Before every take
 
-- [ ] Open a **new Guest window**. If you reuse a window, the learned TER12 sensor type is remembered, and shot 8 ("Name its values") won't appear.
+- [ ] Open a **new Guest window**. The app starts with no sensor types, and a new Guest window makes sure it forgets the ones named in the last take; otherwise shots 7 and 8b ("Name its values") won't appear.
 - [ ] Keep the mouse still at the start, and move it slowly while recording.
 - [ ] Stay on each screen for as long as its narration in the script, counting it in your head. You'll trim later; you can't add time you didn't record.
 

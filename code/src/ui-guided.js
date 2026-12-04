@@ -528,10 +528,20 @@
     $("gCount").textContent = "(" + p.sensors.length + " of up to " + maxA() + ")";
     var uk = $("gUnknownList"); uk.textContent = "";
     var learning = !$("gLearn").hidden && st.learnDet ? st.learnDet.address : null;   // its Learn panel is already open: no second warning
-    st.unknown.filter(function (r) { return r.address !== learning && !p.sensors.some(function (s) { return s.address === r.address; }); }).forEach(function (r) {
+    // One note per sensor type: naming the values once adds every sensor of that type.
+    var learningModel = learning !== null ? st.learnDet.id.model : null, groups = {}, order = [];
+    st.unknown.filter(function (r) { return r.id.model !== learningModel && !p.sensors.some(function (s) { return s.address === r.address; }); }).forEach(function (r) {
+      if (!groups[r.id.model]) { groups[r.id.model] = []; order.push(r.id.model); }
+      groups[r.id.model].push(r);
+    });
+    order.forEach(function (mdl) {
+      var g = groups[mdl], r = g[0], nums = g.map(function (x) { return x.address; });
+      var who = g.length === 1 ? "Sensor " + nums[0] + " (" + r.id.vendor + " " + r.id.model + ") is a type" :
+        "Sensors " + nums.slice(0, -1).join(", ") + " and " + nums[nums.length - 1] + " (" + r.id.vendor + " " + r.id.model + ") are a type";
       var d = el("div", { "class": "g-msg warn" });
-      d.appendChild(el("p", null, "Sensor " + r.address + " (" + r.id.vendor + " " + r.id.model + ") is a type this app doesn't know yet."));
+      d.appendChild(el("p", null, who + " this app doesn't know yet." + (g.length > 1 ? " Name the values once for all of them." : "")));
       var b = el("button", { "class": "g-btn small" }, "Name its values");
+      b.setAttribute("aria-label", "Name the values of " + r.id.vendor + " " + r.id.model);
       b.addEventListener("click", function () { openLearn(r); });
       d.appendChild(b); uk.appendChild(d);
     });
@@ -658,16 +668,25 @@
     if (learnCheck().errors.length) { return; }
     var key = registerModel(d);
     B.saveModels([key]);
-    st.unknown = st.unknown.filter(function (r) { return r.address !== det.address; });
-    var p = cur();
-    p.sensors = p.sensors.filter(function (s) { return s.address !== det.address; });
-    if (det.address >= 1 && det.address <= maxA()) {
-      p.sensors.push({ address: det.address, model: key, mode: det.mode, serial: det.id.serial, ttt: det.ttt, values: d.fields.length });
-    }
+    // Every waiting sensor of the same type is added too (they share the model, e.g. three Solyx 14).
+    var same = st.unknown.filter(function (r) { return r.address === det.address || (r.id && det.id && r.id.model === det.id.model && r.mode); });
+    if (!same.some(function (r) { return r.address === det.address; })) { same.push(det); }
+    st.unknown = st.unknown.filter(function (r) { return same.indexOf(r) < 0; });
+    var p = cur(), added = [];
+    same.sort(function (a, b) { return a.address - b.address; }).forEach(function (r) {
+      r.catalogModel = key;
+      p.sensors = p.sensors.filter(function (s) { return s.address !== r.address; });
+      if (r.address >= 1 && r.address <= maxA()) {
+        p.sensors.push({ address: r.address, model: key, mode: r.mode, serial: r.id.serial, ttt: r.ttt, values: d.fields.length });
+        added.push(r.address);
+      }
+    });
+    p.sensors.sort(function (a, b) { return a.address - b.address; });
     B.setProfile(p);
     $("gLearn").hidden = true; st.learnDraft = null;
     renderSensorList(); stepButtons();
-    box("gFindMsg", "ok", "Saved the sensor type " + d.label + " and added sensor " + det.address + ". Sensors of this type will be recognised from now on.");
+    var nums = added.length === 1 ? "sensor " + added[0] : "sensors " + added.slice(0, -1).join(", ") + " and " + added[added.length - 1];
+    box("gFindMsg", "ok", "Saved the sensor type " + d.label + (added.length ? " and added " + nums : "") + ". Sensors of this type will be recognised from now on.");
   });
 
   // ---- 4 Review ----

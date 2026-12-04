@@ -3,6 +3,8 @@ var fs = require("fs");
 var assert = require("assert");
 var core = require("./src/core.js");
 core.setFormatterTemplate(fs.readFileSync(__dirname + "/src/formatter-master.js", "utf8"));
+// The catalog starts empty in the app; these tests use the bench-verified Solyx 14 example.
+core.useExampleModels();
 
 var passed = 0;
 var pending = [];

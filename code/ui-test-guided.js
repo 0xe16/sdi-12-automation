@@ -22,7 +22,7 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     page.on("pageerror", function (e) { errors.push(e.message); });
     page.on("dialog", function (d) { dialogs.push(d.message()); d.accept(); });
     await page.goto(PAGE);
-    await page.evaluate(function () { localStorage.clear(); }); await page.reload();
+    await page.evaluate(function (seed) { localStorage.clear(); if (seed) { localStorage.setItem("sdi12.models", seed); } }, o.clean ? "" : require("./test-seed.js")); await page.reload();
   }
   async function check(name, fn) {
     try { await fn(); assert.deepStrictEqual(errors, [], "page errors"); passed++; console.log("PASS  " + name); }
@@ -130,6 +130,45 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     var c = await download("#gPaperConfig");
     assert.strictEqual(JSON.parse(c.text).sensors.length, 5);
     assert.ok(c.text.indexOf("123456") < 0, "no PIN in the setup file");
+  });
+
+  await check("clean slate: no sensor types at first; naming the Solyx values once adds all three, then Find sensor knows the type", async function () {
+    await fresh({ clean: true });
+    await page.click("#gStartPractice");
+    await onStep("connect");
+    await page.click("#gConnect");
+    await onStep("check");
+    await until(function () { return document.getElementById("gCheckBtns").children.length > 0; }, null, 90000);
+    var res = await txt("#gCheckResult");
+    assert.ok(/Sensor 1: a sensor type this app doesn't know yet/.test(res), res.slice(0, 300));
+    await page.click("#gCheckBtns button:has-text('Keep these sensors')");
+    await onStep("sensors");
+    assert.ok(/\(0 of up to 9\)/.test(await txt("#gCount")));
+    var uk = await txt("#gUnknownList");
+    assert.ok(/Sensors 1, 2 and 3 \(METER SLYX14\) are a type this app doesn't know yet/.test(uk), uk);
+    assert.ok(/Sensor 5 \(METER TER12\)/.test(uk), uk);
+    await page.click("#gUnknownList button[aria-label*='SLYX14']");
+    var names = ["dielectric_permittivity", "temperature_C", "bulk_EC_uS_cm"];
+    for (var i = 0; i < 3; i++) { await page.fill("#gLearnRows tr:nth-child(" + (i + 1) + ") input", names[i]); }
+    await page.click("#gLearnSave");
+    await textMatches("#gFindMsg", "added sensors 1, 2 and 3");
+    assert.ok(/\(3 of up to 9\)/.test(await txt("#gCount")));
+    assert.ok(!/SLYX14/.test(await txt("#gUnknownList")), "Solyx note gone");
+    await page.click("#gFind");
+    await textMatches("#gFindMsg", "It is now sensor 4", 90000);
+    await page.click("#gSensorsDone");
+    await onStep("review");
+    await page.fill("#gNodeName", "Clean-01");
+    await page.click("#gReviewNext");
+    await onStep("send");
+    await page.click("#gSendGo");
+    await textMatches("#gSendResult", "All 51 settings saved and checked", 90000);
+    await page.click("#gSendBtns button");
+    await onStep("test");
+    await page.click("#gTestPressed");
+    await textMatches("#gTestResult", "The test reading looks right", 30000);
+    var t = await txt("#gTestResult");
+    assert.ok(/SLYX14_1_dielectric_permittivity1\.19/.test(t) && /SLYX14_3_bulk_EC_uS_cm0/.test(t), t.slice(0, 400));
   });
 
   await check("practice: a leftover slot makes the test reading too long, and the app says why", async function () {

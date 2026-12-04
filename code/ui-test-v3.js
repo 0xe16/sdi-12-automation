@@ -8,7 +8,7 @@ var path = require("path"), assert = require("assert"), fs = require("fs"), play
   page.on("console", function (m) { if (m.type() === "error") { errors.push(m.text()); } });
   page.on("dialog", function (d) { d.accept(); });
   await page.goto("file://" + path.join(__dirname, "sdi12-node-setup-v3.html"));
-  await page.evaluate(function () { localStorage.clear(); });
+  await page.evaluate(function (seed) { localStorage.clear(); localStorage.setItem("sdi12.models", seed); }, require("./test-seed.js"));
   await page.reload();
   var passed = 0;
   async function check(name, fn) {

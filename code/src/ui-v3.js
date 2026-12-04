@@ -101,6 +101,7 @@
     var tb = $("modelRows"); tb.textContent = "";
     var keys = Object.keys(CATALOG);
     $("modelCount").textContent = String(keys.length);
+    if (!keys.length) { var none = el("tr"); none.appendChild(el("td", { colspan: "5" }, "No sensor types yet. Learn one from a sensor (Scan bus, then Learn), or press New model (by hand).")); tb.appendChild(none); }
     keys.forEach(function (k) {
       var m = CATALOG[k], tr = el("tr");
       tr.appendChild(el("td", { "class": "mono" }, k));
@@ -121,6 +122,9 @@
           logLine("i", "Deleted sensor model " + k + ".");
         });
         td.appendChild(b);
+        var cpl = el("button", null, "Copy to edit");
+        cpl.addEventListener("click", function () { openEditor(draftFromModel(k, true), "New model (copy of " + k + ")"); });
+        td.appendChild(cpl);
       } else {
         var cp = el("button", null, "Copy to edit");
         cp.addEventListener("click", function () { openEditor(draftFromModel(k, true), "New model (copy of " + k + ")"); });
@@ -341,6 +345,7 @@
     var free = freeAddresses();
     if (!free.length) { msg("scanMsg", "bad", "All addresses 1-" + maxAddress() + " are in the table."); return; }
     var k = Object.keys(CATALOG)[0], m = CATALOG[k];
+    if (!m) { msg("scanMsg", "bad", "No sensor types yet. Learn one from a sensor (Scan bus, then Learn) or make one with New model (by hand) under Sensor models first."); return; }
     profile.sensors.push({ address: free[0], model: k, mode: "concurrent", ttt: m.ttt, values: m.returns.length, manual: true });
     renderSensors(); refresh();
     logLine("i", "Added a sensor by hand at address " + free[0] + " (" + m.label + "). Pick the model, address and read mode in the table.");

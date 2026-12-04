@@ -2,7 +2,7 @@
 
 About 9 minutes, for every audience: field techs and students, lab staff, and other labs. Your voice, recorded after the screen (see `docs/recording-checklist.md`).
 
-This script replaces `docs/video-shot-list.md`. The wording on screen was checked against an automated run of the practice flow on the published build (2026-12-02).
+This script replaces `docs/video-shot-list.md`. The wording on screen was checked against an automated run of the practice flow (2026-12-02; redone 2026-12-04 after built-in sensor types were removed).
 
 **Good to know before you read it:**
 - **The practice node is fast.** Each step finishes in a second or two, so there's nothing to cut. Pause on each screen for as long as its narration takes. The app's time hints ("about 1–2 minutes", "about 25 s") describe a real node, and the narration says so.
@@ -32,18 +32,22 @@ This script replaces `docs/video-shot-list.md`. The wording on screen was checke
 > First the app reads what's on the node: its current settings, and which sensors are connected and at which numbers. On a real node this takes a minute or two. The practice node is quicker.
 
 **5. Check result.** Point at the four sensors, then at the line "The node already has a setup (6 of 15 setting slots in use)".
-> It found four sensors. Three are METER Solyx 14 soil sensors it already knows. The fourth is a type it doesn't know yet. We'll deal with that in a moment.
+> It found four sensors, with their make, model and serial number. This is a fresh start: the app comes with no sensor types built in, so it works with whatever sensors your lab uses. We'll tell it about these in a moment.
 > It also tells us this node already has an old setup stored. When we send ours, the old one is cleared first, so nothing left over can spoil the readings.
 
-**6.** Click **Keep these sensors**. The Add sensors step shows.
+**6.** Click **Keep these sensors**. The Add sensors step shows. Point at the note "Sensors 1, 2 and 3 (METER SLYX14) are a type this app doesn't know yet."
+> Sensors one, two and three are the same type: METER Solyx 14 soil sensors. We only need to describe that type once.
+
+**7.** Click **Name its values** on that note. Type `dielectric_permittivity`, `temperature_C` and `bulk_EC_uS_cm` in the three boxes, then click **Save this sensor type**. Point at "added sensors 1, 2 and 3".
+> The app took a reading and shows each number the sensor sends. You just give each number a short name. These names become the data keys in ThingsBoard, so use the same names on every node.
+> All three sensors are added. The app remembers this type from now on, and saves it inside the setup file, so other people get it too.
+
+**8.** Point at the wiring card, then click **Find sensor**. Point at "Found METER SLYX14 … It is now sensor 4."
 > Now we can add new sensors. Every new SDI-12 sensor comes from the factory as number zero, so they have to be connected one at a time. The wiring card shows where each wire goes: power to plus twelve volts out, ground to the G-N-D next to it, and data to S-D-I twelve data.
+> Find sensor looks for the new sensor at number zero and gives it the next free number. It's a Solyx, a type the app now knows, so it's added straight away as sensor four. With a real sensor this takes about twenty-five seconds.
 
-**7.** Click **Find sensor**. Point at "Found METER Solyx 14 … It is now sensor 4."
-> Find sensor looks for the new sensor at number zero and gives it the next free number. Here it became sensor four. With a real sensor this takes about twenty-five seconds. Then you connect the next one and repeat.
-
-**8.** Click **Name its values** under the unknown sensor. Type `VWC_raw`, `temperature_C` and `EC` in the three boxes, then click **Save this sensor type**.
-> For a sensor type the app doesn't know, it takes one reading and shows each number it sends. You just give each number a short name. These names become the data keys in ThingsBoard, so pick them carefully.
-> The app remembers this sensor type from now on, and saves it inside the setup file, so other people get it too.
+**8b.** Click **Name its values** on the note for sensor 5 (METER TER12). Type `VWC_raw`, `temperature_C` and `EC`, then click **Save this sensor type**.
+> Sensor five is another type, so we name its values the same way.
 
 **9.** Click **That's all my sensors**. The Review step shows.
 > Review shows the whole setup in plain words.
@@ -56,7 +60,7 @@ This script replaces `docs/video-shot-list.md`. The wording on screen was checke
 **11.** Type `Demo-01` in **Node name**. Briefly open **Show technical details**, then close it. Click **Continue**.
 > The node name is used to name the paperwork. If you want the technical details, the exact AT commands are here, but you don't need them.
 
-**12. Send step.** Point at "13 settings will change and 7 old settings will be cleared."
+**12. Send step.** Point at "15 settings will change and 7 old settings will be cleared."
 > Before sending, the app shows what will change.
 
 **13.** Click **Send to node**. Wait for "All 51 settings saved and checked."
@@ -66,8 +70,8 @@ This script replaces `docs/video-shot-list.md`. The wording on screen was checke
 > The last check is a real test reading. On a real node you press its button now. The node takes a reading and stores it, and the app reads that stored reading back.
 > Pressing the button also drops the Bluetooth link for a moment. The app waits, reconnects by itself, and carries on. With a real node the whole check takes about twenty seconds.
 
-**15.** Click **Press the practice node's button**. Point at "The test reading looks right: 41 bytes", then scroll slowly through the values table.
-> The app checks that the reading is the right size and decodes it, so you can see the values make sense before you leave the site. If anything's wrong, for example a sensor that sent nothing, it tells you in plain words what happened and what to do.
+**15.** Click **Press the practice node's button**. Point at "The test reading looks right: 33 bytes", then scroll slowly through the values table.
+> The app checks that the reading is the right size, thirty-three bytes here, and decodes it, so you can see the values make sense before you leave the site. If anything's wrong, for example a sensor that sent nothing, it tells you in plain words what happened and what to do.
 
 **16.** Click **Continue**. The Paperwork step shows.
 > Finally, the paperwork, all named after the node.
@@ -94,9 +98,9 @@ This script replaces `docs/video-shot-list.md`. The wording on screen was checke
 > Scan bus asks each number who's there and tests how each sensor can be read. Results are shown first and only added when you say so.
 
 **23.** Open **Sensor models**, click a model to show its editor, then close it.
-> Sensor types you learned or made by hand can be edited here, and travel with every setup file.
+> The sensor types you've named are listed here. You can edit, copy or delete them, or make a new one by hand, and they travel with every setup file.
 
-**24. Config panel.** Scroll the AT command list slowly. Point at "payload 41/242 B, slots 9/15", then at **Read + diff / Push + verify / Verify** at the bottom.
+**24. Config panel.** Scroll the AT command list slowly. Point at "payload 33/242 B, slots 9/15", then at **Read + diff / Push + verify / Verify** at the bottom.
 > These are the exact AT commands the app sends, with the data size and the fifteen command slots the node has. Read plus diff compares them with what's on the node. Push plus verify sends them and reads everything back.
 
 **25.** Click **Read + diff**. Point at "Node matches the config" and "51 match".

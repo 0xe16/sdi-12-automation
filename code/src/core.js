@@ -5,8 +5,13 @@ var SLOT_COUNT = 15;          // AT+COMMAND1..F
 var MAX_PAYLOAD_DR3 = 242;    // US915 DR3 (SF7BW125) application payload limit
 var HEADER_BYTES = 3;         // battery (2) + payload version (1)
 
-// Sensor catalog. Adding a sensor type = adding an entry (after bench verification).
-var CATALOG = {
+// Sensor catalog: starts empty (decided 2026-12-04: no built-in sensor types, a clean slate). Every type is
+// learned from a reading, made by hand, or brought in by a setup file, and the browser remembers learned types.
+var CATALOG = {};
+
+// The bench-verified Solyx 14 layout (with its padding slot), kept only for the older reference pages
+// (proof of concept, lite) and the tests. The guided page and the Advanced tab never load it.
+var EXAMPLE_MODELS = {
   solyx14: {
     label: "METER Solyx 14",
     verified: true,
@@ -49,7 +54,9 @@ function encodeValues(m, values) {
   return out.map(function (x) { return ("0" + x.toString(16).toUpperCase()).slice(-2); }).join(" ");
 }
 
-Object.keys(CATALOG).forEach(function (k) { normalizeModel(CATALOG[k]); });
+function useExampleModels() {
+  Object.keys(EXAMPLE_MODELS).forEach(function (k) { CATALOG[k] = normalizeModel(JSON.parse(JSON.stringify(EXAMPLE_MODELS[k]))); });
+}
 
 // ---- Learning a new sensor model from a real reading ----------------------------------
 
@@ -1296,7 +1303,7 @@ async function pushCommands(client, commands, progress) {
 
 if (typeof module !== "undefined") {
   module.exports = {
-    CATALOG: CATALOG, generateConfig: generateConfig, buildSlots: buildSlots, validateProfile: validateProfile,
+    CATALOG: CATALOG, EXAMPLE_MODELS: EXAMPLE_MODELS, useExampleModels: useExampleModels, generateConfig: generateConfig, buildSlots: buildSlots, validateProfile: validateProfile,
     AtClient: AtClient, FakeNode: FakeNode, readNodeState: readNodeState, diffState: diffState, summarize: summarize,
     pushCommands: pushCommands, isEmptyReply: isEmptyReply, slotName: slotName, sleep: sleep, setFormatterTemplate: function (t) { FORMATTER_TEMPLATE = t; },
     readFirmware: readFirmware, parseVersion: parseVersion, versionAtLeast: versionAtLeast,
