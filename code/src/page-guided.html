@@ -15,14 +15,15 @@
   html, body { margin:0; background:var(--g-bg); color:var(--g-text); font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
   [hidden] { display:none !important; }
   .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
-  /* Header: white so the logo shows as designed (also in dark mode), gold line on top, purple tab bar below. */
-  .g-header { background:#fff; color:#1d2327; border-top:6px solid var(--g-gold); }
+  /* Header: ECU purple, as the reversed (white) logo needs: its "Water Resources Center" letters are cut out, so they
+     show this purple through them (2026-12-04). Same in dark mode. Gold line on top; the tab bar continues the purple. */
+  .g-header { background:#512178; color:#fff; border-top:6px solid var(--g-gold); }
   .g-head-row { display:flex; align-items:center; gap:12px; padding:10px 16px; flex-wrap:wrap; }
   .g-logo { height:52px; width:auto; display:block; flex:none; }
-  .g-app { font-weight:700; font-size:17px; color:#512178; border-left:2px solid #e3dcea; padding-left:14px; }
+  .g-app { font-weight:700; font-size:17px; color:#fff; border-left:2px solid #ffffff66; padding-left:14px; }
   .g-pill { margin-left:auto; font-size:14px; background:#f3eef8; color:#512178; padding:6px 12px; border-radius:999px; }
   @media (max-width:600px) { .g-logo { height:40px; } .g-app { border-left:0; padding-left:0; } }
-  .g-tabs { display:flex; gap:4px; padding:6px 16px 0; background:#512178; }
+  .g-tabs { display:flex; gap:4px; padding:6px 16px 0; background:#512178; border-top:1px solid #ffffff33; }
   .g-tabs button { font:inherit; font-weight:600; color:#fff; background:transparent; border:0; border-radius:8px 8px 0 0; padding:10px 16px; min-height:44px; cursor:pointer; }
   .g-tabs button[aria-selected=true] { background:var(--g-bg); color:#512178; }
   @media (prefers-color-scheme: dark) { .g-tabs button[aria-selected=true] { color:var(--g-text); } }
@@ -40,6 +41,7 @@
   .g-btn:disabled { opacity:.5; cursor:not-allowed; }
   .g-link { font:inherit; background:none; border:0; color:var(--g-accent); text-decoration:underline; cursor:pointer; min-height:44px; padding:0 4px; }
   :focus-visible { outline:3px solid var(--g-focus); outline-offset:2px; }
+  .g-header :focus-visible { outline-color:#fff; }   /* purple focus would vanish on the purple header */
   [tabindex="-1"]:focus { outline:none; }   /* step headings get focus only so screen readers announce them */
   .g-row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:10px 0; }
   .g-foot { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-top:6px; }
