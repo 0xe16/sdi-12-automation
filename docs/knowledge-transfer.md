@@ -139,7 +139,7 @@ Seen on an SDI-12-LB, US915, firmware v1.3.2. Check each item on the Modbus node
 - `.github/workflows/pages.yml` runs the core tests, builds, and publishes `code/dist/`. It runs **only when started by hand** for now. The push-to-`main` trigger gets added once testing is done.
 - A workflow that is started by hand appears in the Actions tab **only once it's on the default branch**. It had to be merged to `main` first.
 - In Settings > Pages, choose Source: **GitHub Actions** and ignore the suggested workflows (Static HTML, Jekyll). The repo's own workflow is what builds the site.
-- On GitHub Pro, Pages works from a private repo, but the published site itself is still public. Only Enterprise can restrict it.
+- On GitHub Pro, Pages works from a private repo, but the published site itself is still public. Only Enterprise can restrict it. (This project made its repo public instead, and publishes on every push to `main`.)
 - Before going public, scan the whole git history for PINs, keys and DevEUIs.
 
 **Decisions made on the SDI-12 project** (reuse, or ask the user again for the Modbus one):
