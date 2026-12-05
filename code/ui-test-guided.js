@@ -468,13 +468,15 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
                modelsInBus: !!document.querySelector("#secBus #modelsBox"), modelsInCfg: !!cfg.querySelector("#modelsBox"),
                sampleFolded: !!cfg.querySelector("details.adv-sample #sampleHex"),
                labels: ["tdcMin", "warmup", "nodeName", "nodeId", "site"].map(function (id) { return document.getElementById(id).closest("label").textContent.trim(); }),
-               files: Array.prototype.map.call(cfg.querySelectorAll(".adv-files button"), function (b) { return b.id; }) };
+               files: Array.prototype.map.call(cfg.querySelectorAll(".adv-files button"), function (b) { return b.id; }),
+               names: Array.prototype.map.call(cfg.querySelectorAll(".adv-files button"), function (b) { return b.textContent; }) };
     });
     assert.deepStrictEqual(r.heads, ["Settings", "Node", "Result", "Files and paperwork"]);
     assert.ok(r.modelsInBus && !r.modelsInCfg, "Sensor models moved to the Sensors panel");
     assert.ok(r.sampleFolded, "sample uplink in its own fold-out");
     assert.deepStrictEqual(r.labels, ["Interval (min)", "Warm-up (ms)", "Node name", "DevEUI", "Site"]);
     assert.deepStrictEqual(r.files, ["saveProfile", "loadProfileBtn", "exportCsv", "exportSheet", "exportFormatter"]);
+    assert.deepStrictEqual(r.names, ["Save config", "Load config", "Export CSV", "Printable sheet", "Things Stack decoder (.js)"]);
     assert.deepStrictEqual(await layoutProblems(), []);
   });
 
