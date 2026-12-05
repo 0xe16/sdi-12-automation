@@ -958,7 +958,7 @@
           box("gTestResult", "ok", "Reconnecting to the node…");
           var r = null;
           for (var i = 0; i < 6 && !(r && r.ok); i++) {
-            if (i > 0) { await sleep(3000); }
+            if (i > 0) { await sleep(window.__testRetryMs || 3000); }   // tests shorten it
             r = await B.reconnect();
           }
           if (!r || !r.ok) {

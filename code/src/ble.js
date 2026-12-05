@@ -67,7 +67,7 @@
       catch (e) {
         if (k >= 2 || !/GATT Server is disconnected|Connection attempt failed|Cannot retrieve services|NetworkError/i.test(e.message)) { throw e; }
         logLine("i", "Bluetooth connection failed (" + e.message + "); trying again in 3 s...");
-        await new Promise(function (r) { setTimeout(r, 3000); });
+        await new Promise(function (r) { setTimeout(r, window.__testRetryMs || 3000); });   // tests shorten it
       }
     }
   };

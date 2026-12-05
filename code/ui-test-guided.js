@@ -23,6 +23,7 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     page.on("dialog", function (d) { dialogs.push(d.message()); d.accept(); });
     await page.goto(PAGE);
     await page.evaluate(function (seed) { localStorage.clear(); if (seed) { localStorage.setItem("sdi12.models", seed); } }, o.clean ? "" : require("./test-seed.js")); await page.reload();
+    if (errors.length) { console.log("STOP  the page crashed while loading, so no check can pass:\n      " + errors.join("\n      ")); await browser.close(); process.exit(1); }
   }
   async function check(name, fn) {
     var t0 = Date.now();
@@ -647,7 +648,7 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     await page.click("#gSendBtns button");
     await page.evaluate(function () { window.__testSettleMs = 1000; });
     await textMatches("#gTestResult", "Now press the node's button", 30000);
-    await page.evaluate(function () { window.__bleOpts = { btOff: true }; window.__ble.pressButton(); });
+    await page.evaluate(function () { window.__testRetryMs = 100; window.__bleOpts = { btOff: true }; window.__ble.pressButton(); });
     await textMatches("#gLink", "couldn't reconnect by itself", 60000);
     await page.evaluate(function () { window.__bleOpts = {}; });
     await page.click("#gReconnect");

@@ -91,6 +91,7 @@ var BLE_MOCK = function (deveui) {
     page.on("dialog", function (d) { dialogs.push(d.message()); if (dismissNext) { dismissNext = false; d.dismiss(); } else { d.accept(); } });
     await page.goto(PAGE);
     if (!o.keepStorage) { await page.evaluate(function (seed) { localStorage.clear(); if (seed) { localStorage.setItem("sdi12.models", seed); } }, o.clean ? "" : SEED); await page.reload(); }
+    if (errors.length) { console.log("STOP  the page crashed while loading, so no check can pass:\n      " + errors.join("\n      ")); await browser.close(); process.exit(1); }
     if (GUIDED) { await page.click("#tabAdvanced"); }
   }
   async function check(name, fn) {
