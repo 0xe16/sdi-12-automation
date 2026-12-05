@@ -478,7 +478,7 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     assert.ok(r.sampleFolded, "sample uplink in its own fold-out");
     assert.deepStrictEqual(r.labels, ["Interval (min)", "Warm-up (ms)", "Node name", "DevEUI", "Site"]);
     assert.deepStrictEqual(r.files, ["saveProfile", "loadProfileBtn", "exportCsv", "exportSheet", "exportFormatter"]);
-    assert.deepStrictEqual(r.names, ["Save config", "Load config", "Export CSV", "Printable sheet", "Things Stack decoder (.js)"]);
+    assert.deepStrictEqual(r.names, ["Save setup file", "Load setup file", "Export CSV", "Printable sheet", "Things Stack decoder (.js)"]);
     assert.deepStrictEqual(await layoutProblems(), []);
   });
 

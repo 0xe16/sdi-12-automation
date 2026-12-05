@@ -244,9 +244,9 @@
     var hex = $("sampleHex"); hex.parentNode.querySelectorAll("span.muted").forEach(function (sp) { if (/sample uplink/.test(sp.textContent)) { sp.remove(); } });
     sample.appendChild(hex);
     var fmt = $("formatterText").closest("details"); fmt.parentNode.insertBefore(sample, fmt);
-    // Plainer button names (decided 2026-12-05): "config" for the setup file, "decoder" as in the guided Paperwork step.
+    // Plainer button names (decided 2026-12-05): "setup file" as in the guided steps (not "config"), "decoder" as in the guided Paperwork step.
     // Renamed before they move: moved elements leave the page until placed, so $() would not find them.
-    $("saveProfile").textContent = "Save config"; $("loadProfileBtn").textContent = "Load config";
+    $("saveProfile").textContent = "Save setup file"; $("loadProfileBtn").textContent = "Load setup file";
     $("exportFormatter").textContent = "Things Stack decoder (.js)";
     var files = el("div", { "class": "row adv-files" });
     ["saveProfile", "loadProfileBtn", "loadProfile", "exportCsv", "exportSheet", "exportFormatter"].forEach(function (id) { files.appendChild($(id)); });
