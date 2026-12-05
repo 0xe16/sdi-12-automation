@@ -433,7 +433,7 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     await advancedWithContent(1440);
     assert.deepStrictEqual(await layoutProblems(), []);
     assert.ok(await page.evaluate(function () { return getComputedStyle(document.getElementById("sensorRows").parentNode.querySelector("thead")).display === "none"; }), "the old table header is replaced by labels in each row");
-    assert.ok(/master \+ \d+ changes/.test(await page.textContent("#secCfg details:not(#modelsBox) summary")), "fold-out headings keep their spaces");
+    assert.ok(/master \+ \d+ changes/.test(await page.textContent("#secCfg details:not(.adv-sample) summary")), "fold-out headings keep their spaces");
   });
 
   await check("Advanced restyle (narrowest three-panel width, 1200 px): nothing overlaps or sticks out", async function () {
@@ -457,6 +457,25 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     });
     assert.ok(r.sameLine, "Set on the same line as its address picker");
     assert.ok(r.serialFits, "the serial is not cut off");
+  });
+
+  await check("Advanced Config panel grouped (option B): Settings, Node, Result, Files and paperwork; Sensor models under Sensors; sample uplink folded", async function () {
+    await fresh();
+    await page.click("#tabAdvanced");
+    var r = await page.evaluate(function () {
+      var cfg = document.getElementById("secCfg");
+      return { heads: Array.prototype.map.call(cfg.querySelectorAll("h3.adv-sub"), function (h) { return h.textContent; }),
+               modelsInBus: !!document.querySelector("#secBus #modelsBox"), modelsInCfg: !!cfg.querySelector("#modelsBox"),
+               sampleFolded: !!cfg.querySelector("details.adv-sample #sampleHex"),
+               labels: ["tdcMin", "warmup", "nodeName", "nodeId", "site"].map(function (id) { return document.getElementById(id).closest("label").textContent.trim(); }),
+               files: Array.prototype.map.call(cfg.querySelectorAll(".adv-files button"), function (b) { return b.id; }) };
+    });
+    assert.deepStrictEqual(r.heads, ["Settings", "Node", "Result", "Files and paperwork"]);
+    assert.ok(r.modelsInBus && !r.modelsInCfg, "Sensor models moved to the Sensors panel");
+    assert.ok(r.sampleFolded, "sample uplink in its own fold-out");
+    assert.deepStrictEqual(r.labels, ["Interval (min)", "Warm-up (ms)", "Node name", "DevEUI", "Site"]);
+    assert.deepStrictEqual(r.files, ["saveProfile", "loadProfileBtn", "exportCsv", "exportSheet", "exportFormatter"]);
+    assert.deepStrictEqual(await layoutProblems(), []);
   });
 
   for (const w of [1280, 390]) {

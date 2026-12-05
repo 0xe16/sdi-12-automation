@@ -228,6 +228,31 @@
   $("tabGuided").addEventListener("click", function () { tab(false); });
   $("tabAdvanced").addEventListener("click", function () { tab(true); });
   $("gStartAdvanced").addEventListener("click", function () { tab(true); });
+  // Advanced Config panel, grouped (decided 2026-12-05, option B): small headings in the order you use it
+  // (Settings, Node, Result, Files), labels lined up, the sample uplink folded away, and Sensor models moved to the
+  // Sensors panel. Only existing v3 elements are moved (IDs and behaviour unchanged); the standalone v3 page keeps its layout.
+  (function arrangeConfig() {
+    var cfg = $("secCfg");
+    var oldRows = [$("tdcMin").closest(".row"), $("nodeName").closest(".row")];   // noted before anything moves (moved elements leave the page until placed)
+    function head(t) { return el("h3", { "class": "adv-sub" }, t); }
+    function relabel(input, text) { var l = input.closest("label"); if (l && l.firstChild && l.firstChild.nodeType === 3) { l.firstChild.nodeValue = text + " "; } return l; }
+    function form(labels) { var d = el("div", { "class": "adv-form" }); labels.forEach(function (l) { d.appendChild(l); }); return d; }
+    var settings = form([relabel($("tdcMin"), "Interval (min)"), relabel($("warmup"), "Warm-up (ms)")]);
+    settings.classList.add("adv-pair");
+    var node = form([relabel($("nodeName"), "Node name"), relabel($("nodeId"), "DevEUI"), relabel($("site"), "Site")]);
+    var sample = el("details", { "class": "adv-sample" }); sample.appendChild(el("summary", null, "Sample uplink"));
+    var hex = $("sampleHex"); hex.parentNode.querySelectorAll("span.muted").forEach(function (sp) { if (/sample uplink/.test(sp.textContent)) { sp.remove(); } });
+    sample.appendChild(hex);
+    var fmt = $("formatterText").closest("details"); fmt.parentNode.insertBefore(sample, fmt);
+    var files = el("div", { "class": "row adv-files" });
+    ["saveProfile", "loadProfileBtn", "loadProfile", "exportCsv", "exportSheet", "exportFormatter"].forEach(function (id) { files.appendChild($(id)); });
+    var h2 = cfg.querySelector("h2");
+    [head("Settings"), settings, head("Node"), node, head("Result"), $("genErrors"), $("genBody"), head("Files and paperwork"), files].reverse()
+      .forEach(function (e) { h2.after(e); });
+    oldRows.forEach(function (r) { if (r && !r.querySelector("input, button")) { r.remove(); } });
+    $("secBus").appendChild($("modelsBox"));  // sensor types belong with the sensors
+  })();
+
   // Advanced jump links only scroll this page; the models link also opens its fold-out section.
   document.querySelectorAll(".adv-jump a").forEach(function (a) {
     a.addEventListener("click", function (e) {

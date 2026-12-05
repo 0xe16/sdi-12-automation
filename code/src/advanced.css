@@ -214,3 +214,19 @@
   body:has(> #advanced:not([hidden])) .g-tabs button { min-height: 36px; }
   #advanced #secCfg > .row:has(#btnPush) { bottom: -8px; margin: 4px -10px 0; padding: 6px 10px 8px; }
 }
+
+/* Config panel, grouped (decided 2026-12-05, option B; the grouping itself is done in ui-guided.js). */
+#advanced #secCfg h3.adv-sub { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--g-muted);
+  margin: 12px 0 4px; padding-top: 8px; border-top: 1px solid var(--g-line); }
+#advanced #secCfg h2 + h3.adv-sub { border-top: 0; padding-top: 0; margin-top: 4px; }
+#advanced .adv-form { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 10px; align-items: center; }
+#advanced .adv-form label { display: contents; }
+#advanced .adv-form input { width: 100% !important; max-width: 16em; min-width: 0; box-sizing: border-box; }
+#advanced .adv-form input[type=number] { max-width: 8em; }
+#advanced .adv-files { flex-wrap: wrap; }
+#advanced .adv-files #exportCsv { margin-left: 12px; }
+#advanced #secCfg details.adv-sample { margin: 6px 0; }
+#advanced #secCfg details.adv-sample #sampleHex { display: block; margin-top: 4px; font-size: 13px; }
+#advanced #secBus #modelsBox { margin-top: 12px; border-top: 1px solid var(--g-line); padding-top: 8px; }
+#advanced .adv-form.adv-pair { grid-template-columns: max-content minmax(0, 7em) max-content minmax(0, 7em); }
+@media (max-width: 600px) { #advanced .adv-form.adv-pair { grid-template-columns: max-content minmax(0, 1fr); } }

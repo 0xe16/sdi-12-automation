@@ -98,11 +98,11 @@ This script replaces `docs/video-shot-list.md`. The wording on screen was checke
 **22.** Type `1-3` in **addresses** and click **Scan bus**. When the results show, point at the C! / M! only column, then click **Add to table**.
 > Scan bus asks each number who's there and tests how each sensor can be read. Results are shown first and only added when you say so.
 
-**23.** Open **Sensor models**, click a model to show its editor, then close it.
+**23.** At the bottom of the Sensors panel, open **Sensor models**, click **Edit** on a model to show its editor, then close it.
 > The sensor types you've named are listed here. You can edit or delete them, or make a new one by hand, and they travel with every setup file.
 
-**24. Config panel.** Scroll the AT command list slowly. Point at "payload 33/242 B, slots 9/15", then at **Read + diff / Push + verify / Verify** at the bottom.
-> These are the exact AT commands the app sends, with the data size and the fifteen command slots the node has. Read plus diff compares them with what's on the node. Push plus verify sends them and reads everything back.
+**24. Config panel.** Point at the headings (**Settings**, **Node**, **Result**, **Files and paperwork**). Scroll the AT command list slowly. Point at "payload 33/242 B, slots 9/15", then at **Read + diff / Push + verify / Verify** at the bottom.
+> The config panel goes top to bottom: settings, the node's details, the result, and the files and paperwork. These are the exact AT commands the app sends, with the data size and the fifteen command slots the node has. Read plus diff compares them with what's on the node. Push plus verify sends them and reads everything back.
 
 **25.** Click **Read + diff**. Point at "Node matches the config" and "51 match".
 > Here the node matches what we sent from the guided steps. Any difference, including old leftover settings, would be listed row by row.
