@@ -12,6 +12,7 @@ var playwright = require("playwright");
   page.on("dialog", function (d) { d.accept(); });
 
   await page.goto("file://" + path.join(__dirname, "sdi12-node-setup-poc.html"));
+  if (errors.length) { console.log("STOP  the page crashed while loading, so no check can pass:\n      " + errors.join("\n      ")); await browser.close(); process.exit(1); }
   var passed = 0;
   async function check(name, fn) {
     try { await fn(); passed++; console.log("PASS  " + name); }

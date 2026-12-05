@@ -23,9 +23,11 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     page.on("dialog", function (d) { dialogs.push(d.message()); d.accept(); });
     await page.goto(PAGE);
     await page.evaluate(function (seed) { localStorage.clear(); if (seed) { localStorage.setItem("sdi12.models", seed); } }, o.clean ? "" : require("./test-seed.js")); await page.reload();
+    if (errors.length) { console.log("STOP  the page crashed while loading, so no check can pass:\n      " + errors.join("\n      ")); await browser.close(); process.exit(1); }
   }
   async function check(name, fn) {
-    try { await fn(); assert.deepStrictEqual(errors, [], "page errors"); passed++; console.log("PASS  " + name); }
+    var t0 = Date.now();
+    try { await fn(); assert.deepStrictEqual(errors, [], "page errors"); passed++; console.log("PASS  " + name + "  (" + ((Date.now() - t0) / 1000).toFixed(1) + " s)"); }
     catch (e) { failed++; console.log("FAIL  " + name + "\n      " + (e && e.message ? e.message.split("\n").slice(0, 6).join("\n      ") : e)); process.exitCode = 1; }
   }
   function txt(sel) { return page.textContent(sel); }
@@ -476,7 +478,7 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     assert.ok(r.sampleFolded, "sample uplink in its own fold-out");
     assert.deepStrictEqual(r.labels, ["Interval (min)", "Warm-up (ms)", "Node name", "DevEUI", "Site"]);
     assert.deepStrictEqual(r.files, ["saveProfile", "loadProfileBtn", "exportCsv", "exportSheet", "exportFormatter"]);
-    assert.deepStrictEqual(r.names, ["Save config", "Load config", "Export CSV", "Printable sheet", "Things Stack decoder (.js)"]);
+    assert.deepStrictEqual(r.names, ["Save setup file", "Load setup file", "Export CSV", "Printable sheet", "Things Stack decoder (.js)"]);
     assert.deepStrictEqual(await layoutProblems(), []);
   });
 
@@ -646,7 +648,7 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     await page.click("#gSendBtns button");
     await page.evaluate(function () { window.__testSettleMs = 1000; });
     await textMatches("#gTestResult", "Now press the node's button", 30000);
-    await page.evaluate(function () { window.__bleOpts = { btOff: true }; window.__ble.pressButton(); });
+    await page.evaluate(function () { window.__testRetryMs = 100; window.__bleOpts = { btOff: true }; window.__ble.pressButton(); });
     await textMatches("#gLink", "couldn't reconnect by itself", 60000);
     await page.evaluate(function () { window.__bleOpts = {}; });
     await page.click("#gReconnect");

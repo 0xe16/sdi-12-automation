@@ -91,13 +91,15 @@ var BLE_MOCK = function (deveui) {
     page.on("dialog", function (d) { dialogs.push(d.message()); if (dismissNext) { dismissNext = false; d.dismiss(); } else { d.accept(); } });
     await page.goto(PAGE);
     if (!o.keepStorage) { await page.evaluate(function (seed) { localStorage.clear(); if (seed) { localStorage.setItem("sdi12.models", seed); } }, o.clean ? "" : SEED); await page.reload(); }
+    if (errors.length) { console.log("STOP  the page crashed while loading, so no check can pass:\n      " + errors.join("\n      ")); await browser.close(); process.exit(1); }
     if (GUIDED) { await page.click("#tabAdvanced"); }
   }
   async function check(name, fn) {
+    var t0 = Date.now();
     try {
       await fn();
       assert.deepStrictEqual(errors, [], "page errors");
-      passed++; console.log("PASS  " + name);
+      passed++; console.log("PASS  " + name + "  (" + ((Date.now() - t0) / 1000).toFixed(1) + " s)");
     } catch (e) { failed++; console.log("FAIL  " + name + "\n      " + (e && e.message ? e.message.split("\n").slice(0, 6).join("\n      ") : e)); process.exitCode = 1; }
   }
   function txt(sel) { return page.textContent(sel); }
