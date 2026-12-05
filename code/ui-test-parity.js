@@ -94,10 +94,11 @@ var BLE_MOCK = function (deveui) {
     if (GUIDED) { await page.click("#tabAdvanced"); }
   }
   async function check(name, fn) {
+    var t0 = Date.now();
     try {
       await fn();
       assert.deepStrictEqual(errors, [], "page errors");
-      passed++; console.log("PASS  " + name);
+      passed++; console.log("PASS  " + name + "  (" + ((Date.now() - t0) / 1000).toFixed(1) + " s)");
     } catch (e) { failed++; console.log("FAIL  " + name + "\n      " + (e && e.message ? e.message.split("\n").slice(0, 6).join("\n      ") : e)); process.exitCode = 1; }
   }
   function txt(sel) { return page.textContent(sel); }
