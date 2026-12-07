@@ -101,7 +101,7 @@
     var tb = $("modelRows"); tb.textContent = "";
     var keys = Object.keys(CATALOG);
     $("modelCount").textContent = String(keys.length);
-    if (!keys.length) { var none = el("tr"); none.appendChild(el("td", { colspan: "5" }, "No sensor types yet. Learn one from a sensor (Scan bus, then Learn), or press New model (by hand).")); tb.appendChild(none); }
+    if (!keys.length) { var none = el("tr"); none.appendChild(el("td", { colspan: "5" }, "No sensor types yet. Learn one from a sensor (Scan bus, then Learn), make one by hand, or import a models file.")); tb.appendChild(none); }
     keys.forEach(function (k) {
       var m = CATALOG[k], tr = el("tr");
       tr.appendChild(el("td", { "class": "mono" }, k));
@@ -127,6 +127,49 @@
     });
   }
   $("newModel").addEventListener("click", function () { openEditor(blankDraft(), "New model (by hand)"); });
+
+  // ---- Sensor models: import / save (decided 2026-12-07) ----
+  // Save writes every model in this browser to one file. Import takes that file or any setup file (only its models
+  // are added; the sensor table is left alone). A model with the same key but different contents asks first.
+  $("exportModelsBtn").addEventListener("click", function () {
+    var keys = Object.keys(CATALOG).filter(function (k) { return CATALOG[k].learned; });
+    if (!keys.length) { msg("scanMsg", "warn", "No sensor models to save yet."); return; }
+    var d = new Date(), day = d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2);
+    download("sdi12-sensor-models-" + day + ".json", JSON.stringify({ kind: "sdi12-sensor-models", saved: day, models: exportModels(keys) }, null, 2), "application/json");
+    msg("scanMsg", "ok", "Saved " + keys.length + " sensor model" + (keys.length === 1 ? "" : "s") + ": " + keys.join(", ") + ".");
+    logLine("i", "Saved sensor models: " + keys.join(", ") + ".");
+  });
+  $("importModelsBtn").addEventListener("click", function () { $("importModelsFile").click(); });
+  function importModelsFrom(j, name) {
+    var all = Object.assign(Array.isArray(j.sensors) ? legacyModels(j) : {}, j.models || {});
+    var keys = Object.keys(all).filter(function (k) { return all[k] && Array.isArray(all[k].fields); });
+    if (!keys.length) { throw new Error("there are no sensor models in it"); }
+    var mine = exportModels(Object.keys(CATALOG)), same = [], clash = [], fresh = [];
+    keys.forEach(function (k) {
+      if (!mine[k]) { fresh.push(k); return; }
+      var a = mine[k], b = all[k];
+      (JSON.stringify([a.prefix || k, a.fields]) === JSON.stringify([b.prefix || k, b.fields]) ? same : clash).push(k);
+    });
+    if (clash.length && !window.confirm("This browser already has a different " + clash.join(", ") + ".\n\nReplace " + (clash.length === 1 ? "it" : "them") + " with the one" + (clash.length === 1 ? "" : "s") + " in " + name + "? Sensors in the table that use " + (clash.length === 1 ? "it" : "them") + " will then send and decode differently.")) { clash = []; }
+    var got = importModels(fresh.concat(clash).reduce(function (o, k) { o[k] = all[k]; return o; }, {}));
+    if (got.length) { libSave(got); renderModels(); renderSensors(); refresh(); }
+    var parts = [];
+    if (got.length) { parts.push("Added " + got.join(", ") + "."); }
+    if (same.length) { parts.push("Already here: " + same.join(", ") + "."); }
+    var skipped = keys.filter(function (k) { return got.indexOf(k) < 0 && same.indexOf(k) < 0; });
+    if (skipped.length) { parts.push("Kept your own " + skipped.join(", ") + "."); }
+    msg("scanMsg", got.length ? "ok" : "warn", "Imported sensor models from " + name + ". " + parts.join(" "));
+    logLine("i", "Imported sensor models from " + name + ": " + (got.join(", ") || "none new") + ".");
+  }
+  $("importModelsFile").addEventListener("change", function () {
+    var f = $("importModelsFile").files[0]; if (!f) { return; }
+    var r = new FileReader();
+    r.onload = function () {
+      try { importModelsFrom(JSON.parse(r.result), f.name); }
+      catch (e) { msg("scanMsg", "bad", "Could not import sensor models from " + f.name + ": " + e.message); }
+    };
+    r.readAsText(f); $("importModelsFile").value = "";
+  });
 
   // ---- Model editor: learn from a reading, edit a saved model, or make one by hand ----
   var draft = null, learnNotes = [];

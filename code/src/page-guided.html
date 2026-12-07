@@ -8,6 +8,8 @@
   /* Guided page. ECU Water Resources Center colours, taken from the logo: purple #512178, gold #FCC512 (gold is an accent only, never text). */
   :root { --g-brand:#512178; --g-gold:#fcc512; --g-accent:#512178; --g-accent-text:#fff; --g-bg:#f4f6f7; --g-card:#fff; --g-text:#1d2327; --g-muted:#4f5b66;
           --g-line:#cfd6dc; --g-ok:#15683f; --g-ok-bg:#e6f4ec; --g-warn:#7a4f00; --g-warn-bg:#fdf1d6; --g-bad:#9d2219; --g-bad-bg:#fbe4e1; --g-focus:#512178; }
+  /* Scrollbars in the theme (decided 2026-12-07, option A): thin, purple on a light track (light purple in dark mode). */
+  html, * { scrollbar-width: thin; scrollbar-color: var(--g-accent) var(--g-line); }
   @media (prefers-color-scheme: dark) { :root { --g-brand:#512178; --g-accent:#c3a6ea; --g-accent-text:#1d0f2e; --g-focus:#c3a6ea; --g-bg:#121619; --g-card:#1b2126; --g-text:#e6eaed;
           --g-muted:#a7b1ba; --g-line:#33404a; --g-ok:#7fd8a6; --g-ok-bg:#173225; --g-warn:#f0c36a; --g-warn-bg:#3a2f14; --g-bad:#f39b93; --g-bad-bg:#3b1d1a; } }
   * { box-sizing: border-box; }

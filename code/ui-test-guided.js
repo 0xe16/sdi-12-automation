@@ -487,15 +487,37 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
                modelsInBus: !!document.querySelector("#secBus #modelsBox"), modelsInCfg: !!cfg.querySelector("#modelsBox"),
                sampleFolded: !!cfg.querySelector("details.adv-sample #sampleHex"),
                labels: ["tdcMin", "warmup", "nodeName", "nodeId", "site"].map(function (id) { return document.getElementById(id).closest("label").textContent.trim(); }),
-               files: Array.prototype.map.call(cfg.querySelectorAll(".adv-files button"), function (b) { return b.id; }),
-               names: Array.prototype.map.call(cfg.querySelectorAll(".adv-files button"), function (b) { return b.textContent; }) };
+               files: Array.prototype.map.call(cfg.querySelectorAll(".adv-files button"), function (b) { return { id: b.id, text: b.textContent, vis: b.offsetParent !== null }; }) };
     });
     assert.deepStrictEqual(r.heads, ["Settings", "Node", "Result", "Files and paperwork"]);
     assert.ok(r.modelsInBus && !r.modelsInCfg, "Sensor models moved to the Sensors panel");
     assert.ok(r.sampleFolded, "sample uplink in its own fold-out");
     assert.deepStrictEqual(r.labels, ["Interval (min)", "Warm-up (ms)", "Node name", "DevEUI", "Site"]);
-    assert.deepStrictEqual(r.files, ["saveProfile", "loadProfileBtn", "exportCsv", "exportSheet", "exportFormatter", "copyDecoder"]);
-    assert.deepStrictEqual(r.names, ["Save setup file", "Load setup file", "Export CSV", "Printable sheet", "Things Stack decoder (.js)", "Copy decoder"]);
+    assert.deepStrictEqual(r.files.filter(function (x) { return x.vis; }).map(function (x) { return x.id || x.text; }), ["loadProfileBtn", "advExport"]);
+    assert.deepStrictEqual(r.files.filter(function (x) { return x.vis; }).map(function (x) { return x.text; }), ["Load setup file", "Export ▾"]);
+    // The Export menu (2026-12-07): opens with a click or the arrow key, lists every file, Escape closes it back on the button.
+    await page.click("#advExport");
+    assert.deepStrictEqual(await page.$$eval("#advExportMenu [role=menuitem]", function (b) { return b.map(function (x) { return x.textContent; }); }),
+      ["Setup file", "Spreadsheet (CSV)", "Printable sheet", "Decoder (.js)", "Copy decoder"]);
+    assert.strictEqual(await page.evaluate(function () { return document.activeElement.textContent; }), "Setup file");
+    await page.keyboard.press("ArrowDown");
+    assert.strictEqual(await page.evaluate(function () { return document.activeElement.textContent; }), "Spreadsheet (CSV)");
+    assert.deepStrictEqual(await layoutProblems(), [], "open menu overlaps nothing it shouldn't");
+    await page.keyboard.press("Escape");
+    assert.ok(await page.isHidden("#advExportMenu"));
+    assert.strictEqual(await page.evaluate(function () { return document.activeElement.id; }), "advExport");
+    await page.click("#addSensor");   // something to export
+    var p = page.waitForEvent("download"); await page.click("#advExport"); await page.click("#advExportMenu [data-for=exportCsv]");
+    assert.ok(/\.csv$/.test((await p).suggestedFilename()));
+    // Sensor model buttons always visible under the fold-out; Add sensor by hand kept, smaller and plainer.
+    var m = await page.evaluate(function () {
+      var box = document.getElementById("modelsBox"), btns = document.getElementById("modelBtns");
+      return { after: box.nextElementSibling === btns && !box.open, names: Array.prototype.map.call(btns.querySelectorAll("button"), function (b) { return b.textContent; }),
+               add: document.getElementById("addSensor").textContent };
+    });
+    assert.ok(m.after, "model buttons sit under the closed fold-out");
+    assert.deepStrictEqual(m.names, ["Add sensor model", "Import sensor models", "Save sensor models"]);
+    assert.strictEqual(m.add, "Add sensor without scanning");
     assert.deepStrictEqual(await layoutProblems(), []);
   });
 

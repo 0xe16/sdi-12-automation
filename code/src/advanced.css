@@ -224,7 +224,17 @@
 #advanced .adv-form input { width: 100% !important; max-width: 16em; min-width: 0; box-sizing: border-box; }
 #advanced .adv-form input[type=number] { max-width: 8em; }
 #advanced .adv-files { flex-wrap: wrap; }
-#advanced .adv-files #exportCsv { margin-left: 12px; }
+/* Export menu (decided 2026-12-07, option A). */
+#advanced .adv-menu { position: relative; display: inline-block; }
+#advanced #advExportMenu { position: absolute; z-index: 20; left: 0; bottom: calc(100% + 4px); min-width: 14em; display: flex; flex-direction: column; gap: 2px;
+  padding: 4px; background: var(--g-card); border: 1px solid var(--g-line); border-radius: 10px; box-shadow: 0 6px 20px #0003; }
+#advanced #advExportMenu[hidden] { display: none; }
+#advanced #advExportMenu [role=menuitem] { border: 0; text-align: left; border-radius: 8px; font-weight: 600; }
+#advanced #advExportMenu [role=menuitem]:hover, #advanced #advExportMenu [role=menuitem]:focus { background: var(--g-bg); }
+/* Small, quieter buttons (still 44 px tall): the Sensor models buttons and Add sensor without scanning (2026-12-07). */
+#advanced .adv-small { gap: 2px 4px; flex-wrap: wrap; }
+#advanced .adv-small button { border: 0; background: transparent; padding: 0 8px; font-size: 14px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+#advanced .adv-small button:hover:not(:disabled) { background: var(--g-bg); }
 #advanced #secCfg details.adv-sample { margin: 6px 0; }
 #advanced #secCfg details.adv-sample #sampleHex { display: block; margin-top: 4px; font-size: 13px; }
 #advanced #secBus #modelsBox { margin-top: 12px; border-top: 1px solid var(--g-line); padding-top: 8px; }

@@ -249,12 +249,50 @@
     $("saveProfile").textContent = "Save setup file"; $("loadProfileBtn").textContent = "Load setup file";
     $("exportFormatter").textContent = "Things Stack decoder (.js)"; $("copyDecoder").textContent = "Copy decoder";
     var files = el("div", { "class": "row adv-files" });
-    ["saveProfile", "loadProfileBtn", "loadProfile", "exportCsv", "exportSheet", "exportFormatter", "copyDecoder"].forEach(function (id) { files.appendChild($(id)); });
+    files.appendChild($("loadProfileBtn")); files.appendChild($("loadProfile"));
+    // One Export menu (decided 2026-12-07, option A): a menu button whose items press v3's own buttons, kept hidden here,
+    // so the files and messages are exactly v3's.
+    var exp = [["saveProfile", "Setup file"], ["exportCsv", "Spreadsheet (CSV)"], ["exportSheet", "Printable sheet"], ["exportFormatter", "Decoder (.js)"], ["copyDecoder", "Copy decoder"]];
+    var wrap = el("div", { "class": "adv-menu" });
+    var mb = el("button", { id: "advExport", type: "button", "aria-haspopup": "menu", "aria-expanded": "false", "aria-controls": "advExportMenu" }, "Export ▾");
+    var menu = el("div", { id: "advExportMenu", role: "menu", "aria-label": "Export", hidden: "" });
+    var hold = el("div", { hidden: "" });
+    exp.forEach(function (x) {
+      hold.appendChild($(x[0]));
+      var it = el("button", { type: "button", role: "menuitem", tabindex: "-1", "data-for": x[0] }, x[1]);
+      it.addEventListener("click", function () { close(true); $(x[0]).click(); });
+      menu.appendChild(it);
+    });
+    function items() { return Array.prototype.slice.call(menu.querySelectorAll("[role=menuitem]")); }
+    function open(focusLast) { menu.hidden = false; mb.setAttribute("aria-expanded", "true"); var i = items(); i[focusLast ? i.length - 1 : 0].focus(); }
+    function close(back) { if (menu.hidden) { return; } menu.hidden = true; mb.setAttribute("aria-expanded", "false"); if (back) { mb.focus(); } }
+    mb.addEventListener("click", function () { if (menu.hidden) { open(false); } else { close(true); } });
+    mb.addEventListener("keydown", function (e) {
+      if (e.key === "ArrowDown") { e.preventDefault(); open(false); } else if (e.key === "ArrowUp") { e.preventDefault(); open(true); }
+    });
+    menu.addEventListener("keydown", function (e) {
+      var i = items(), k = i.indexOf(document.activeElement);
+      if (e.key === "ArrowDown") { e.preventDefault(); i[(k + 1) % i.length].focus(); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); i[(k - 1 + i.length) % i.length].focus(); }
+      else if (e.key === "Home") { e.preventDefault(); i[0].focus(); }
+      else if (e.key === "End") { e.preventDefault(); i[i.length - 1].focus(); }
+      else if (e.key === "Escape") { e.preventDefault(); close(true); }
+      else if (e.key === "Tab") { close(false); }
+    });
+    document.addEventListener("click", function (e) { if (!wrap.contains(e.target)) { close(false); } });
+    wrap.appendChild(mb); wrap.appendChild(menu);
+    files.appendChild(wrap); files.appendChild(hold);
     var h2 = cfg.querySelector("h2");
     [head("Settings"), settings, head("Node"), node, head("Result"), $("genErrors"), $("genBody"), head("Files and paperwork"), files].reverse()
       .forEach(function (e) { h2.after(e); });
     oldRows.forEach(function (r) { if (r && !r.querySelector("input, button")) { r.remove(); } });
     $("secBus").appendChild($("modelsBox"));  // sensor types belong with the sensors
+    // Decided 2026-12-07: the model buttons sit under the Sensor models fold-out, always visible, small;
+    // Add sensor by hand stays (parity) but tucked away as a small button under the sensor list.
+    $("newModel").textContent = "Add sensor model"; $("importModelsBtn").textContent = "Import sensor models"; $("exportModelsBtn").textContent = "Save sensor models";
+    var mbtn = $("modelBtns"); mbtn.classList.add("adv-small");
+    $("secBus").appendChild(mbtn);
+    $("addSensor").textContent = "Add sensor without scanning"; $("addSensor").closest(".row").classList.add("adv-small");
   })();
 
   // Advanced jump links only scroll this page; the models link also opens its fold-out section.
