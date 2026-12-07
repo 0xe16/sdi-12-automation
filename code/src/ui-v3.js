@@ -518,6 +518,7 @@
     if (client) { client.markClosed(); }
     if (transport instanceof BleTransport) { lastBle = transport; }
     client = null; transport = null; setStatus("Disconnected."); updateButtons();
+    clearDiff();
     if (window.__sdi12.onDisconnect) { window.__sdi12.onDisconnect(); }
   }
   // Reconnect to the node chosen before (its button turns Bluetooth back on), then PIN and firmware as on Connect.
@@ -544,7 +545,7 @@
   }
   // Returns { ok, error, pin: true|false|null (accepted / rejected / not sent), fw: readFirmware result } for the guided page.
   async function connect() {
-    msg("fwMsg", "", ""); msg("scanMsg", "", ""); msg("cfgMsg", "", "");
+    msg("fwMsg", "", ""); msg("scanMsg", "", ""); clearDiff();
     var ble = $("connBle").checked, result = { ok: false, error: null, pin: null, fw: null };
     busy = true; updateButtons();
     try {
@@ -597,6 +598,7 @@
   async function disconnect() {
     try { if (transport) { await transport.disconnect(); } } catch (e) { /* ignore */ }
     client = null; transport = null; logLine("i", "Disconnected."); setStatus("Disconnected."); updateButtons();
+    clearDiff();
   }
   $("connect").addEventListener("click", connect);
   $("disconnect").addEventListener("click", disconnect);
@@ -826,6 +828,9 @@
 
   // ---- Read / push / verify ----
   var lastRows = [];
+  // A Read + diff result belongs to one connection: cleared on connect and disconnect (and a dropped link), so an
+  // old "Node matches the config" never shows for a node that is no longer there (found 2026-12-07).
+  function clearDiff() { lastRows = []; $("diffWrap").hidden = true; $("diffRows").textContent = ""; msg("cfgMsg", "", ""); }
   function renderDiff(rows) {
     lastRows = rows; $("diffWrap").hidden = false;
     var s = summarize(rows);

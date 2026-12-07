@@ -582,6 +582,10 @@ var BLE_MOCK = function (deveui) {
     await textMatches("#cfgMsg", "Read back: all 51 match", 60000);
     await page.click("#btnVerify");
     await textMatches("#cfgMsg", "Verified: all 51 settings match");
+    // The result belongs to this connection: Disconnect clears it (2026-12-07).
+    await page.click("#disconnect");
+    assert.ok(await page.isHidden("#diffWrap"), "diff table cleared");
+    assert.strictEqual((await txt("#cfgMsg")).trim(), "", "no old 'matches' message");
   });
 
   await check("[Config] Config ID: same commands give the same 8-hex ID; different commands a different one", async function () {
