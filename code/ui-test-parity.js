@@ -127,9 +127,15 @@ var BLE_MOCK = function (deveui) {
     await until(function () { return !document.getElementById("connect").disabled || !document.getElementById("disconnect").disabled; });
     await idle();
   }
+  // On the guided page's Advanced tab the file buttons sit behind the Export menu (2026-12-07): open it, pick the item.
+  var EXPORTS = ["#saveProfile", "#exportCsv", "#exportSheet", "#exportFormatter", "#copyDecoder"];
+  async function press(sel) {
+    if (GUIDED && EXPORTS.indexOf(sel) >= 0) { await page.click("#advExport"); await page.click("#advExportMenu [data-for=" + sel.slice(1) + "]"); return; }
+    await page.click(sel);
+  }
   async function download(click) {
     var p = page.waitForEvent("download");
-    await page.click(click);
+    await press(click);
     var d = await p;
     return { name: d.suggestedFilename(), text: fs.readFileSync(await d.path(), "utf8") };
   }
@@ -447,6 +453,34 @@ var BLE_MOCK = function (deveui) {
     await textMatches("#scanMsg", "Saved model HAND1");
   });
 
+  await check("[Sensors] Sensor models: Save models to a file, Import it into an empty browser (also from a setup file); a different model with the same key asks first", async function () {
+    await fresh();
+    await page.click("#modelsBox summary");
+    var f = await download("#exportModelsBtn");
+    assert.ok(/^sdi12-sensor-models-\d{4}-\d\d-\d\d\.json$/.test(f.name), f.name);
+    var j = JSON.parse(f.text);
+    assert.deepStrictEqual(Object.keys(j.models), ["solyx14"]);
+    var tmp = path.join(require("os").tmpdir(), "sdi12-models-test.json"); fs.writeFileSync(tmp, f.text);
+    await fresh({ clean: true });
+    assert.strictEqual(await txt("#modelCount"), "0");
+    await page.setInputFiles("#importModelsFile", tmp);
+    await textMatches("#scanMsg", "Added solyx14");
+    assert.strictEqual(await txt("#modelCount"), "1");
+    assert.ok(/solyx14/.test(await page.evaluate(function () { return localStorage.getItem("sdi12.models"); })), "remembered in the browser");
+    // Same key, different fields: asks first (accepted here), then replaces it.
+    j.models.solyx14.fields = j.models.solyx14.fields.slice(0, 2);
+    fs.writeFileSync(tmp, JSON.stringify(j));
+    await page.setInputFiles("#importModelsFile", tmp);
+    await textMatches("#scanMsg", "Added solyx14");
+    assert.ok(/already has a different solyx14/.test(dialogs.join("|")), dialogs.join("|"));
+    // A setup file works too: only its models come in, the sensor table is left alone.
+    await fresh({ clean: true });
+    fs.writeFileSync(tmp, JSON.stringify({ tdcMinutes: 20, warmupMs: 5000, sensors: [{ address: 1, model: "solyx14", mode: "C" }], models: JSON.parse(f.text).models }));
+    await page.setInputFiles("#importModelsFile", tmp);
+    await textMatches("#scanMsg", "Added solyx14");
+    assert.strictEqual(await rows("#sensorRows tr"), 0, "no sensors added");
+  });
+
   await check("[Sensors] Add sensor by hand to the config table (no discovery needed)", async function () {
     await fresh();
     await page.click("#addSensor");
@@ -548,6 +582,10 @@ var BLE_MOCK = function (deveui) {
     await textMatches("#cfgMsg", "Read back: all 51 match", 60000);
     await page.click("#btnVerify");
     await textMatches("#cfgMsg", "Verified: all 51 settings match");
+    // The result belongs to this connection: Disconnect clears it (2026-12-07).
+    await page.click("#disconnect");
+    assert.ok(await page.isHidden("#diffWrap"), "diff table cleared");
+    assert.strictEqual((await txt("#cfgMsg")).trim(), "", "no old 'matches' message");
   });
 
   await check("[Config] Config ID: same commands give the same 8-hex ID; different commands a different one", async function () {

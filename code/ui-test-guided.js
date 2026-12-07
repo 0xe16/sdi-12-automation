@@ -129,6 +129,23 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     await onStep("paperwork");
     var f = await download("#gPaperFormatter");
     assert.ok(/^Practice-01-.*-formatter\.js$/.test(f.name), f.name);
+    // Copy the decoder instead of downloading it (2026-12-07): the same text, and a plain note says where to paste it.
+    await ctx.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.click("#gPaperCopy");
+    await textMatches("#gPaperMsg", "Copied. Paste it into this device's Uplink formatter");
+    assert.strictEqual(await page.evaluate(function () { return navigator.clipboard.readText(); }), f.text, "copied text = the .js export");
+    // The printable sheet's own Copy decoder button (on screen only, hidden when printing).
+    var sh = await download("#gPaperSheet");
+    var sp = await ctx.newPage();
+    var shPath = path.join(require("os").tmpdir(), "sdi12-sheet-test.html"); fs.writeFileSync(shPath, sh.text);
+    await sp.goto("file://" + shPath);
+    await sp.evaluate(function () { return navigator.clipboard.writeText(""); });
+    await sp.click("#copyF");
+    await sp.waitForFunction(function () { return document.getElementById("copyF").textContent === "Copied"; });
+    assert.strictEqual(await sp.evaluate(function () { return navigator.clipboard.readText(); }), f.text, "sheet copies the same decoder");
+    await sp.emulateMedia({ media: "print" });
+    assert.ok(await sp.isHidden("#copyF"), "Copy button not printed");
+    await sp.close();
     var c = await download("#gPaperConfig");
     assert.strictEqual(JSON.parse(c.text).sensors.length, 5);
     assert.ok(c.text.indexOf("123456") < 0, "no PIN in the setup file");
@@ -470,15 +487,37 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
                modelsInBus: !!document.querySelector("#secBus #modelsBox"), modelsInCfg: !!cfg.querySelector("#modelsBox"),
                sampleFolded: !!cfg.querySelector("details.adv-sample #sampleHex"),
                labels: ["tdcMin", "warmup", "nodeName", "nodeId", "site"].map(function (id) { return document.getElementById(id).closest("label").textContent.trim(); }),
-               files: Array.prototype.map.call(cfg.querySelectorAll(".adv-files button"), function (b) { return b.id; }),
-               names: Array.prototype.map.call(cfg.querySelectorAll(".adv-files button"), function (b) { return b.textContent; }) };
+               files: Array.prototype.map.call(cfg.querySelectorAll(".adv-files button"), function (b) { return { id: b.id, text: b.textContent, vis: b.offsetParent !== null }; }) };
     });
     assert.deepStrictEqual(r.heads, ["Settings", "Node", "Result", "Files and paperwork"]);
     assert.ok(r.modelsInBus && !r.modelsInCfg, "Sensor models moved to the Sensors panel");
     assert.ok(r.sampleFolded, "sample uplink in its own fold-out");
     assert.deepStrictEqual(r.labels, ["Interval (min)", "Warm-up (ms)", "Node name", "DevEUI", "Site"]);
-    assert.deepStrictEqual(r.files, ["saveProfile", "loadProfileBtn", "exportCsv", "exportSheet", "exportFormatter"]);
-    assert.deepStrictEqual(r.names, ["Save setup file", "Load setup file", "Export CSV", "Printable sheet", "Things Stack decoder (.js)"]);
+    assert.deepStrictEqual(r.files.filter(function (x) { return x.vis; }).map(function (x) { return x.id || x.text; }), ["loadProfileBtn", "advExport"]);
+    assert.deepStrictEqual(r.files.filter(function (x) { return x.vis; }).map(function (x) { return x.text; }), ["Load setup file", "Export ▾"]);
+    // The Export menu (2026-12-07): opens with a click or the arrow key, lists every file, Escape closes it back on the button.
+    await page.click("#advExport");
+    assert.deepStrictEqual(await page.$$eval("#advExportMenu [role=menuitem]", function (b) { return b.map(function (x) { return x.textContent; }); }),
+      ["Setup file", "Spreadsheet (CSV)", "Printable sheet", "Decoder (.js)", "Copy decoder"]);
+    assert.strictEqual(await page.evaluate(function () { return document.activeElement.textContent; }), "Setup file");
+    await page.keyboard.press("ArrowDown");
+    assert.strictEqual(await page.evaluate(function () { return document.activeElement.textContent; }), "Spreadsheet (CSV)");
+    assert.deepStrictEqual(await layoutProblems(), [], "open menu overlaps nothing it shouldn't");
+    await page.keyboard.press("Escape");
+    assert.ok(await page.isHidden("#advExportMenu"));
+    assert.strictEqual(await page.evaluate(function () { return document.activeElement.id; }), "advExport");
+    await page.click("#addSensor");   // something to export
+    var p = page.waitForEvent("download"); await page.click("#advExport"); await page.click("#advExportMenu [data-for=exportCsv]");
+    assert.ok(/\.csv$/.test((await p).suggestedFilename()));
+    // Sensor model buttons always visible under the fold-out; Add sensor by hand kept, smaller and plainer.
+    var m = await page.evaluate(function () {
+      var box = document.getElementById("modelsBox"), btns = document.getElementById("modelBtns");
+      return { after: box.nextElementSibling === btns && !box.open, names: Array.prototype.map.call(btns.querySelectorAll("button"), function (b) { return b.textContent; }),
+               add: document.getElementById("addSensor").textContent };
+    });
+    assert.ok(m.after, "model buttons sit under the closed fold-out");
+    assert.deepStrictEqual(m.names, ["Add sensor model", "Import sensor models", "Save sensor models"]);
+    assert.strictEqual(m.add, "Add sensor without scanning");
     assert.deepStrictEqual(await layoutProblems(), []);
   });
 
@@ -653,6 +692,53 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     await page.evaluate(function () { window.__bleOpts = {}; });
     await page.click("#gReconnect");
     await textMatches("#gTestResult", "The test reading looks right", 60000);
+  });
+
+  // ---- Set up from a file, automatically (2026-12-07, option 1A) ----
+  function autoFile(extra) {
+    var mk = function (a, mode, serial) { return { address: a, model: "solyx14", mode: mode, serial: serial, ttt: 1, values: 3 }; };
+    var j = { tdcMinutes: 20, warmupMs: 5000, nodeName: "Template-01", site: "Creek",
+              sensors: [mk(1, "concurrent", "OLD1"), mk(2, "concurrent", "OLD2"), mk(3, "sequential", "OLD3")].concat(extra || []),
+              models: JSON.parse(require("./test-seed.js")) };
+    var p = path.join(require("os").tmpdir(), "sdi12-auto-test.json"); fs.writeFileSync(p, JSON.stringify(j)); return p;
+  }
+  async function autoStart(file) {
+    await fresh({ ble: true });
+    await page.evaluate(function () { var s = new FakeNode({}).sensors; delete s[5]; window.__bleOpts = { node: { sensors: s } }; window.__testSettleMs = 1000; });
+    assert.ok(await page.isHidden("#gStartAuto"), "only offered with a saved setup file");
+    await page.setInputFiles("#gLoad", file);
+    await page.click("#gStartAuto");
+    await onStep("connect");
+    assert.strictEqual(await page.inputValue("#gAutoName"), "Template-01", "the file's node name, to change");
+    await page.fill("#gPin", "123456");
+    await page.fill("#gAutoName", "");
+    assert.ok(await page.isDisabled("#gConnect"), "a name is needed");
+    await page.fill("#gAutoName", "Creek-07");
+  }
+
+  await check("Set up from a file, automatically: after Connect the app checks, sends and starts the test reading by itself; serials come from the sensors found", async function () {
+    await autoStart(autoFile());
+    await page.click("#gConnect");
+    // No clicks from here until the button press for the test reading.
+    await textMatches("#gTestResult", "Now press the node's button", 120000);
+    assert.ok(/All settings saved and checked/.test(await txt("#gAutoBar")), await txt("#gAutoBar"));
+    var p = await page.evaluate(function () { return window.__sdi12.profile.sensors.map(function (s) { return s.serial; }); });
+    assert.deepStrictEqual(p, ["SX14000000530", "SX14000000367", "SX14000000536"]);
+    assert.strictEqual(await page.inputValue("#nodeName"), "Creek-07");
+    await page.evaluate(function () { window.__ble.pressButton(); });
+    await onStep("paperwork", 60000);
+    assert.ok(/Done: the node is set up/.test(await txt("#gAutoBar")));
+    assert.ok(/node Creek-07/.test(await txt("#gPaperLead")));
+  });
+
+  await check("Set up from a file, automatically: a sensor in the file that isn't on the node pauses the run on Check node, which then works as usual", async function () {
+    await autoStart(autoFile([{ address: 4, model: "solyx14", mode: "concurrent", serial: "OLD4", ttt: 1, values: 3 }]));
+    await page.click("#gConnect");
+    await textMatches("#gAutoBar", "paused", 120000);
+    assert.ok(/don't match the file/.test(await txt("#gAutoBar")));
+    assert.ok(/Sensor 4 \(METER Solyx 14\) is in the saved setup but didn't answer/.test(await txt("#gCheckResult")), await txt("#gCheckResult"));
+    await page.click("#gCheckBtns button:has-text('Use the sensors found instead')");
+    await onStep("sensors");
   });
 
   await check("bench 2026-12-02: after connecting again through the list and reconnecting, every line arrives once (no second listener)", async function () {

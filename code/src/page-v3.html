@@ -150,11 +150,12 @@
       <label>node name <input type="text" id="nodeName" size="14" placeholder="e.g. Creek-03"></label>
       <label>DevEUI <input type="text" id="nodeId" size="17" class="mono" placeholder="filled on connect"></label>
       <label>site <input type="text" id="site" size="12"></label>
-      <button id="exportCsv">Export CSV</button><button id="exportSheet">Printable sheet</button><button id="exportFormatter">Node formatter .js</button>
+      <button id="exportCsv">Export CSV</button><button id="exportSheet">Printable sheet</button><button id="exportFormatter">Node formatter .js</button><button id="copyDecoder">Copy formatter</button>
     </div>
     <details id="modelsBox"><summary>Sensor models (<span id="modelCount">0</span>)</summary>
       <table><thead><tr><th>Key</th><th>Model</th><th>DATACONV</th><th>Fields</th><th></th></tr></thead><tbody id="modelRows"></tbody></table>
-      <div class="row"><button id="newModel">New model (by hand)</button></div>
+      <div class="row" id="modelBtns"><button id="newModel">New model (by hand)</button><button id="importModelsBtn" title="Bring in sensor models from a models file or a setup file">Import models</button><button id="exportModelsBtn" title="Save every sensor model in this browser to one file, to share">Save models</button>
+        <input type="file" id="importModelsFile" accept="application/json,.json" hidden></div>
     </details>
     <div id="genErrors"></div>
     <div id="genBody">
