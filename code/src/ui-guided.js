@@ -1184,6 +1184,38 @@
     rebuild();
   })();
 
+  // ---- Advanced: Console panel grouped (decided 2026-12-07, option A) ----
+  // Headings as in the Config panel: Common commands (Command + Sensor, then Send / Edit first / Remove), Type a
+  // command (box, Wait (s), Send, then Add to the Command list), and Log (Clear · Copy beside the heading; the log
+  // fills the rest). Only v3's own elements move; IDs and behaviour are unchanged.
+  (function () {
+    var sec = $("secConsole"), h2 = sec.querySelector("h2");
+    function head(t) { return el("h3", { "class": "adv-sub" }, t); }
+    var typed = $("consoleInput").closest(".row"), addrLabel = $("cmdAddr").closest("label"), oldAddrRow = addrLabel.parentNode;
+    var bottom = $("clearLog").closest(".row");
+    // Common commands: the sensor number sits beside the command it fills in.
+    if (addrLabel.firstChild && addrLabel.firstChild.nodeType === 3) { addrLabel.firstChild.nodeValue = "Sensor "; }
+    addrLabel.title = "The sensor number for commands such as Identify or Read";
+    var bar = sec.querySelector(".adv-cmds"), pick = el("div", { "class": "row adv-cmdpick" }), btns = el("div", { "class": "row adv-cmdbtns" });
+    pick.appendChild(bar.querySelector("label[for=advCmd]")); pick.appendChild($("advCmd")); pick.appendChild(addrLabel);
+    $("advCmdEdit").textContent = "Edit first";
+    [$("advCmdSend"), $("advCmdEdit"), $("advCmdRemove")].forEach(function (b) { btns.appendChild(b); });
+    bar.remove();
+    // Type a command: the reply wait gets a visible label; saving the box goes under it.
+    var wait = el("label", { "class": "adv-wait", title: "How long to wait for the reply, in seconds (blank = automatic)" }, "Wait (s) ");
+    $("consoleTimeout").removeAttribute("placeholder");
+    $("consoleSend").before(wait); wait.appendChild($("consoleTimeout"));
+    $("cmdSaveCustom").textContent = "Add to the Command list";
+    var save = el("div", { "class": "row adv-small" }); save.appendChild($("cmdSaveCustom"));
+    // Log: Clear and Copy beside the heading.
+    var lh = el("div", { "class": "adv-loghead" }), lt = head("Log"), la = el("div", { "class": "row adv-small" });
+    la.appendChild($("clearLog")); la.appendChild($("copyLog"));
+    lh.appendChild(lt); lh.appendChild(la);
+    [head("Common commands"), pick, btns, head("Type a command"), typed, save, lh].reverse().forEach(function (e) { h2.after(e); });
+    sec.appendChild($("log"));
+    [oldAddrRow, bottom].forEach(function (r) { if (r && !r.querySelector("input, button, select")) { r.remove(); } });
+  })();
+
   // ---- Start up ----
   show("start");
   updatePill();
