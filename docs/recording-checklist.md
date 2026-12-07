@@ -23,7 +23,7 @@ For the demo video in `docs/video-script.md`. Tick as you go.
 1. **Part 1, shots 1–19** (guided). One take; about 6 minutes of screen time with the pauses.
 2. **Part 2, shots 20–26** (Advanced). Straight after Part 1 in the same window, or in a new take: practice setup, Keep these sensors, That's all my sensors, Continue, Send, then the Advanced tab.
 3. **Part 3, shots 27–28** (optional, real node).
-4. **Closing, shot 29.**
+4. **Closing, shot 29.** Needs the setup file saved in shot 18, so record it in the same window as Part 1–2 (or keep that file). In the file picker, only the Downloads folder and the file name should be visible: no other personal folders or files.
 5. **Voice.** Record per part, reading the script, in Clipchamp (Record & create > Voiceover) or the Windows Sound Recorder. Re-read any sentence you trip on; cut the mistakes later.
 
 ## Real-node clip (Part 3): keep private things out of shot
