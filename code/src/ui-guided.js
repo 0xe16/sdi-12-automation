@@ -247,9 +247,9 @@
     // Plainer button names (decided 2026-12-05): "setup file" as in the guided steps (not "config"), "decoder" as in the guided Paperwork step.
     // Renamed before they move: moved elements leave the page until placed, so $() would not find them.
     $("saveProfile").textContent = "Save setup file"; $("loadProfileBtn").textContent = "Load setup file";
-    $("exportFormatter").textContent = "Things Stack decoder (.js)";
+    $("exportFormatter").textContent = "Things Stack decoder (.js)"; $("copyDecoder").textContent = "Copy decoder";
     var files = el("div", { "class": "row adv-files" });
-    ["saveProfile", "loadProfileBtn", "loadProfile", "exportCsv", "exportSheet", "exportFormatter"].forEach(function (id) { files.appendChild($(id)); });
+    ["saveProfile", "loadProfileBtn", "loadProfile", "exportCsv", "exportSheet", "exportFormatter", "copyDecoder"].forEach(function (id) { files.appendChild($(id)); });
     var h2 = cfg.querySelector("h2");
     [head("Settings"), settings, head("Node"), node, head("Result"), $("genErrors"), $("genBody"), head("Files and paperwork"), files].reverse()
       .forEach(function (e) { h2.after(e); });
@@ -1011,10 +1011,15 @@
 
   // ---- 7 Paperwork (the Advanced tab's exports, so the files are identical) ----
   ENTER.paperwork = function () {
+    box("gPaperMsg", "", "");
     $("gPaperLead").textContent = "Save these for node " + ($("nodeName").value || "(no name)") + ". Setup ID " + (B.gen ? B.gen.configId : "") + ".";
   };
   [["gPaperSheet", "exportSheet"], ["gPaperCsv", "exportCsv"], ["gPaperConfig", "saveProfile"], ["gPaperFormatter", "exportFormatter"]].forEach(function (pair) {
     $(pair[0]).addEventListener("click", function () { $(pair[1]).click(); });
+  });
+  $("gPaperCopy").addEventListener("click", function () {
+    $("copyDecoder").click();
+    box("gPaperMsg", "ok", "Copied. Paste it into this device's Uplink formatter (Custom JavaScript) in The Things Stack.");
   });
   $("gAnother").addEventListener("click", function () {
     work(async function () {

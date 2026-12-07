@@ -598,9 +598,12 @@ function deploymentSheet(profile, gen, node) {
     "<h2>Payload layout (byte offsets, big-endian)</h2><table><tr><th>Bytes</th><th>Addr</th><th>Field</th><th>Type</th><th>Scale</th><th>Formatter key</th></tr>" + lRows + "</table>" +
     "<h2>AT commands</h2><pre>" + esc(gen.commands.join("\n")) + "</pre>" + formatterSection(gen.formatterInfo) +
     "<h2>Notes</h2><div style='border:1px solid #999;height:60px'></div>" +
-    "<div class=appendix><h2>Appendix: Things Stack formatter for " + esc(title) + "</h2>" +
+    "<div class=appendix><button id=copyF style='float:right' onclick=\"var t=document.getElementById('fmt').textContent,b=this,ok=function(){b.textContent='Copied';setTimeout(function(){b.textContent='Copy decoder'},1500)};" +
+    "if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(ok,function(){fb(t);ok()})}else{fb(t);ok()}\">Copy decoder</button>" +
+    "<script>function fb(t){var a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();try{document.execCommand('copy')}catch(e){}document.body.removeChild(a)}<\/script>" +
+    "<h2>Appendix: Things Stack formatter for " + esc(title) + "</h2>" +
     "<p>Complete node copy (config " + esc(gen.configId) + "). Paste into the device's Payload formatters, Uplink, Custom JavaScript formatter.</p>" +
-    "<pre class=code>" + esc(gen.formatter) + "</pre></div></body></html>";
+    "<pre class=code id=fmt>" + esc(gen.formatter) + "</pre></div></body></html>";
 }
 
 // ---- Transport + AT client -----------------------------------------------------

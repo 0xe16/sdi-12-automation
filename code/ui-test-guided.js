@@ -129,6 +129,23 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     await onStep("paperwork");
     var f = await download("#gPaperFormatter");
     assert.ok(/^Practice-01-.*-formatter\.js$/.test(f.name), f.name);
+    // Copy the decoder instead of downloading it (2026-12-07): the same text, and a plain note says where to paste it.
+    await ctx.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.click("#gPaperCopy");
+    await textMatches("#gPaperMsg", "Copied. Paste it into this device's Uplink formatter");
+    assert.strictEqual(await page.evaluate(function () { return navigator.clipboard.readText(); }), f.text, "copied text = the .js export");
+    // The printable sheet's own Copy decoder button (on screen only, hidden when printing).
+    var sh = await download("#gPaperSheet");
+    var sp = await ctx.newPage();
+    var shPath = path.join(require("os").tmpdir(), "sdi12-sheet-test.html"); fs.writeFileSync(shPath, sh.text);
+    await sp.goto("file://" + shPath);
+    await sp.evaluate(function () { return navigator.clipboard.writeText(""); });
+    await sp.click("#copyF");
+    await sp.waitForFunction(function () { return document.getElementById("copyF").textContent === "Copied"; });
+    assert.strictEqual(await sp.evaluate(function () { return navigator.clipboard.readText(); }), f.text, "sheet copies the same decoder");
+    await sp.emulateMedia({ media: "print" });
+    assert.ok(await sp.isHidden("#copyF"), "Copy button not printed");
+    await sp.close();
     var c = await download("#gPaperConfig");
     assert.strictEqual(JSON.parse(c.text).sensors.length, 5);
     assert.ok(c.text.indexOf("123456") < 0, "no PIN in the setup file");
@@ -477,8 +494,8 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     assert.ok(r.modelsInBus && !r.modelsInCfg, "Sensor models moved to the Sensors panel");
     assert.ok(r.sampleFolded, "sample uplink in its own fold-out");
     assert.deepStrictEqual(r.labels, ["Interval (min)", "Warm-up (ms)", "Node name", "DevEUI", "Site"]);
-    assert.deepStrictEqual(r.files, ["saveProfile", "loadProfileBtn", "exportCsv", "exportSheet", "exportFormatter"]);
-    assert.deepStrictEqual(r.names, ["Save setup file", "Load setup file", "Export CSV", "Printable sheet", "Things Stack decoder (.js)"]);
+    assert.deepStrictEqual(r.files, ["saveProfile", "loadProfileBtn", "exportCsv", "exportSheet", "exportFormatter", "copyDecoder"]);
+    assert.deepStrictEqual(r.names, ["Save setup file", "Load setup file", "Export CSV", "Printable sheet", "Things Stack decoder (.js)", "Copy decoder"]);
     assert.deepStrictEqual(await layoutProblems(), []);
   });
 

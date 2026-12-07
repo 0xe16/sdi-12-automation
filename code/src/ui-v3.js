@@ -414,6 +414,13 @@
     download(exportName("js").replace(/\.js$/, "-formatter.js"), gen.formatter, "text/javascript");
     logLine("i", "Exported node formatter (" + (gen.formatterInfo.changes.join(" | ") || "no changes from the master") + ").");
   });
+  // Copy the node formatter instead of downloading it (decided 2026-12-07): same text as the .js export.
+  $("copyDecoder").addEventListener("click", function () {
+    if (!canExport()) { return; }
+    copyText(gen.formatter, $("copyDecoder"));
+    msg("cfgMsg", "ok", "Copied the node formatter. Paste it into this device's Uplink formatter (Custom JavaScript) in The Things Stack.");
+    logLine("i", "Copied node formatter (config " + gen.configId + ").");
+  });
   $("exportSheet").addEventListener("click", function () {
     if (!canExport()) { return; }
     download(exportName("html"), deploymentSheet(profile, gen, nodeInfo()), "text/html");
