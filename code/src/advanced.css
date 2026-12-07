@@ -216,9 +216,18 @@
 }
 
 /* Config panel, grouped (decided 2026-12-05, option B; the grouping itself is done in ui-guided.js). */
-#advanced #secCfg h3.adv-sub { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--g-muted);
+#advanced #secCfg h3.adv-sub, #advanced #secConsole h3.adv-sub { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--g-muted);
   margin: 12px 0 4px; padding-top: 8px; border-top: 1px solid var(--g-line); }
-#advanced #secCfg h2 + h3.adv-sub { border-top: 0; padding-top: 0; margin-top: 4px; }
+#advanced #secCfg h2 + h3.adv-sub, #advanced #secConsole h2 + h3.adv-sub { border-top: 0; padding-top: 0; margin-top: 4px; }
+/* Console panel grouped (decided 2026-12-07, option A; arranged in ui-guided.js). */
+#advanced #secConsole .adv-cmdpick { flex-wrap: nowrap; }
+#advanced #secConsole .adv-cmdpick #advCmd { flex: 1 1 auto; min-width: 0; }
+#advanced #secConsole .adv-cmdpick label { flex: none; white-space: nowrap; }
+#advanced #secConsole .adv-wait { flex: none; white-space: nowrap; }
+#advanced #secConsole .adv-wait input { width: 56px !important; }
+#advanced #secConsole .adv-small { margin: 0; }
+#advanced #secConsole .adv-loghead { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--g-line); }
+#advanced #secConsole .adv-loghead h3.adv-sub { border-top: 0; padding-top: 0; margin: 0; }
 #advanced .adv-form { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 10px; align-items: center; }
 #advanced .adv-form label { display: contents; }
 #advanced .adv-form input { width: 100% !important; max-width: 16em; min-width: 0; box-sizing: border-box; }
@@ -261,3 +270,5 @@
   #advanced #sensorRows td:nth-child(5), #advanced #sensorRows td:nth-child(6) { align-self: center; padding: 0; font-size: 13px; }
   #advanced #sensorRows td:nth-child(6) { justify-self: end; }
 }
+#advanced #secConsole #consoleInput { flex: 1 1 auto !important; min-width: 0 !important; }
+#advanced #secConsole .row:has(> #consoleInput) { flex-wrap: nowrap; }

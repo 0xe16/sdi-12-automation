@@ -478,6 +478,25 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     assert.ok(r.serialFits, "the serial is not cut off");
   });
 
+  await check("Advanced Console panel grouped (option A): Common commands, Type a command, Log; labels plain; log fills the rest", async function () {
+    await fresh();
+    await page.click("#tabAdvanced");
+    var r = await page.evaluate(function () {
+      var sec = document.getElementById("secConsole"), lab = function (id) { return document.getElementById(id).closest("label").textContent.trim(); };
+      return { heads: Array.prototype.map.call(sec.querySelectorAll("h3.adv-sub"), function (h) { return h.textContent; }),
+               sensor: lab("cmdAddr"), wait: lab("consoleTimeout"), edit: document.getElementById("advCmdEdit").textContent,
+               save: document.getElementById("cmdSaveCustom").textContent, logLast: sec.lastElementChild.id,
+               sameRow: document.getElementById("cmdAddr").closest(".row") === document.getElementById("advCmd").closest(".row") };
+    });
+    assert.deepStrictEqual(r.heads, ["Common commands", "Type a command", "Log"]);
+    assert.ok(/^Sensor/.test(r.sensor) && r.sameRow, "Sensor beside the Command list");
+    assert.ok(/^Wait \(s\)/.test(r.wait), r.wait);
+    assert.strictEqual(r.edit, "Edit first");
+    assert.strictEqual(r.save, "Add to the Command list");
+    assert.strictEqual(r.logLast, "log");
+    assert.deepStrictEqual(await layoutProblems(), []);
+  });
+
   await check("Advanced Config panel grouped (option B): Settings, Node, Result, Files and paperwork; Sensor models under Sensors; sample uplink folded", async function () {
     await fresh();
     await page.click("#tabAdvanced");
