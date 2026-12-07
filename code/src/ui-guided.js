@@ -7,7 +7,7 @@
   var STEPS = ["start", "connect", "check", "sensors", "review", "send", "test", "paperwork"];
   var LABELS = { connect: "Connect", check: "Check node", sensors: "Add sensors", review: "Review", send: "Send", test: "Test reading", paperwork: "Paperwork" };
   var st = { visited: {}, resume: null, expectDrop: null, nodeSettings: null, step: "start", mode: "setup", practice: false, loaded: null, found: [], unknown: [], busKnown: {}, maxDone: 0,
-             learnDraft: null, learnDet: null, sent: false, tested: false, prevModes: null, lastTraffic: Date.now(), gBusy: false };
+             learnDraft: null, learnDet: null, sent: false, tested: false, prevModes: null, lastTraffic: Date.now(), gBusy: false, auto: false };
 
   function el(tag, attrs, text) {
     var e = document.createElement(tag);
@@ -129,11 +129,23 @@
     if (!st.gBusy) { stepButtons(); }
   }
   function stepButtons() {
-    if (st.step === "connect") { $("gConnect").disabled = !$("gPin").value.trim(); }
+    if (st.step === "connect") { $("gConnect").disabled = !$("gPin").value.trim() || (st.auto && !$("gAutoName").value.trim()); }
     if (st.step === "sensors") { $("gSensorsDone").disabled = cur().sensors.length === 0; $("gFind").disabled = !B.client || freeAddrs().length === 0; }
     if (st.step === "review") { $("gReviewNext").disabled = !B.gen || B.gen.errors.length > 0; }
     if (st.step === "test") { $("gTestNext").disabled = !st.tested; }
   }
+
+  // ---- Set up from a file, automatically (decided 2026-12-07, option 1A) ----
+  // The normal steps run one after another without Continue clicks. A person still connects (PIN, Bluetooth list) and
+  // presses the node's button for the test reading. Any difference or problem stops the run on that step, which then
+  // works as usual (st.auto off). Match rule (decided 2026-12-07): every sensor in the file has the same type at the
+  // same number on the wire; different serial numbers are fine and the ones found are used for the paperwork.
+  function autoBar(kind, text) {
+    if (!kind) { box("gAutoBar"); return; }
+    box("gAutoBar", kind, [el("strong", null, kind === "ok" ? "Automatic setup" : "Automatic setup paused"), text]);
+  }
+  function autoStop(why) { if (!st.auto) { return; } st.auto = false; autoBar("warn", why + " Carry on with the steps below."); }
+  function autoNext(step, text) { if (!st.auto) { return; } autoBar("ok", text); setTimeout(function () { if (st.auto) { show(step); } }, 0); }
 
   // ---- Steps ----
   function renderSteps() {
@@ -172,6 +184,7 @@
   document.querySelectorAll("[data-back]").forEach(function (b) {
     b.addEventListener("click", function () {
       var to = BACK[st.step];
+      if (to === "start") { st.auto = false; autoBar(); } else { autoStop("You went back."); }
       if (st.mode === "check" && st.step === "review") { to = "check"; }
       show(to, { back: true });
     });
@@ -311,8 +324,8 @@
   // ---- Start ----
   // Already connected (e.g. in the Advanced tab, or after Set up another node kept the link)? Skip the Connect step.
   // The optional saved setup file is read when chosen and applied when one of the start choices is pressed.
-  function begin(mode, practice) {
-    st.loaded = null;
+  function begin(mode, practice, auto) {
+    st.loaded = null; st.auto = !!auto; autoBar();
     if (st.file) {
       try { B.applyConfig(st.file.json, "Loaded " + st.file.name + "."); }
       catch (e) { box("gAlert", "bad", [el("strong", null, "That file couldn't be used."), "It isn't a setup file saved by this app (" + e.message + ")."]); return; }
@@ -328,6 +341,12 @@
       box("gAlert", "ok", opened + "Using the node you're already connected to" + ($("nodeId").value ? " (" + $("nodeId").value + ")" : "") + ". To use a different node, go Back.");
       return;
     }
+    if (st.auto) {
+      $("gAutoName").value = $("nodeName").value;
+      autoBar("ok", "From " + st.loaded.name + ". Type the name and PIN, then connect. After that the app carries on by itself and stops only when it needs you.");
+      show("connect");
+      return;
+    }
     show("connect");
     if (opened) { box("gAlert", "ok", opened + "Now connect to the node."); }
   }
@@ -338,9 +357,11 @@
     $("gStartOpen").textContent = f ? "Choose another file…" : "Choose a file…";
     $("gStartSetupHint").textContent = f ? "Connect, start from the saved setup, send it, test and print the paperwork." : "Connect, add sensors, send the settings, test and print the paperwork.";
     $("gStartCheckHint").textContent = f ? "Connect and check that the node matches the saved setup." : "Connect and check that its settings are all there.";
+    $("gStartAuto").hidden = !f;
   }
   $("gStartFileClear").addEventListener("click", function () { st.file = null; showStartFile(); box("gAlert"); $("gStartOpen").focus(); });
   $("gStartSetup").addEventListener("click", function () { begin("setup", false); });
+  $("gStartAuto").addEventListener("click", function () { begin("setup", false, true); });
   $("gStartCheck").addEventListener("click", function () { begin("check", false); });
   $("gStartPractice").addEventListener("click", function () { begin("setup", true); });
   $("gStartOpen").addEventListener("click", function () { $("gLoad").click(); });
@@ -371,6 +392,7 @@
     $("gPinHelp").textContent = p ? "The practice node's PIN is 123456." : "The 6 characters on the node's label. It is never saved.";
     if (p && !$("gPin").value) { $("gPin").value = "123456"; }
     $("gPrefix").value = $("namePrefix").value;
+    $("gAutoNameField").hidden = !st.auto;
     // Already connected: offer to carry on with this node instead of asking to connect again.
     var keep = $("gConnectKeep");
     if (keep) { keep.remove(); }
@@ -382,6 +404,7 @@
     } else { $("gConnect").classList.remove("sec"); $("gConnect").textContent = "Connect"; }
   };
   $("gPin").addEventListener("input", stepButtons);
+  $("gAutoName").addEventListener("input", function () { $("nodeName").value = $("gAutoName").value; stepButtons(); });
   $("gPin").addEventListener("keydown", function (e) { if (e.key === "Enter" && !$("gConnect").disabled) { e.preventDefault(); doConnect(false); } });
   $("gPrefix").addEventListener("input", function () { $("namePrefix").value = $("gPrefix").value; $("namePrefix").dispatchEvent(new Event("input")); });
   $("gConnect").addEventListener("click", function () { doConnect(false); });
@@ -395,6 +418,7 @@
       $("fakePin").checked = p; $("fakeNew").checked = p;
       $("autoScan").checked = false;   // the guided flow checks the node itself (its own step); quick mode is left as the user set it
       $("pin").value = $("gPin").value.trim();
+      if (st.auto) { $("nodeName").value = $("gAutoName").value.trim(); }
       if (!p && !navigator.bluetooth) { throw new Error("Web Bluetooth is not available in this browser."); }
       B.setBusy(false);   // v3's connect manages its own busy flag
       var r = await B.connect();
@@ -541,6 +565,21 @@
       B.setProfile(p);
     }
     if (st.loaded) { out.appendChild(fileDiff()); }
+    if (st.auto && st.step === "check") {
+      var wire = onWire(), saved = cur().sensors, extras = wire.filter(function (r) { return !saved.some(function (s) { return s.address === r.address; }); });
+      var miss = saved.filter(function (s) { var r = wire.filter(function (w) { return w.address === s.address; })[0]; return !r || r.catalogModel !== s.model || !r.mode; });
+      if (unclear.length) { autoStop("Some sensor numbers couldn't be checked."); }
+      else if (miss.length || extras.length) { autoStop("The sensors on the node don't match the file."); }
+      else {
+        var p = cur(), changed = [];
+        p.sensors.forEach(function (s) {
+          var r = wire.filter(function (w) { return w.address === s.address; })[0];
+          if (r.id && r.id.serial && r.id.serial !== s.serial) { changed.push(s.address); s.serial = r.id.serial; }
+        });
+        B.setProfile(p);
+        autoNext("review", "The sensors match the file" + (changed.length ? " (serial numbers taken from the sensors found: " + changed.join(", ") + ")" : "") + ". Checking the setup…");
+      }
+    }
     if (st.mode === "check") {
       var c = el("button", { "class": "g-btn" }, "Continue");
       c.addEventListener("click", function () { if (!st.loaded) { useFound(); } show("review"); });
@@ -779,6 +818,11 @@
     $("gNodeName").value = $("nodeName").value; $("gSite").value = $("site").value; $("gNodeId").value = $("nodeId").value;
     st.prevModes = null; box("gReviewSuggest");
     reviewRefresh(true);
+    if (st.auto) {
+      if (!B.gen || B.gen.errors.length) { autoStop("The setup has a problem."); }
+      else if (!$("gNodeName").value.trim()) { autoStop("The node needs a name."); }
+      else { autoNext("send", "The setup is ready. Sending it to the node…"); }
+    }
   };
   function setTdc() {
     var v = $("gInterval").value === "other" ? parseFloat($("gIntervalOther").value) : parseFloat($("gInterval").value);
@@ -864,6 +908,7 @@
       box("gSendSummary", s.ok === rows.length ? "ok" : "warn", s.ok === rows.length ? "The node already has exactly this setup. You can still send it again." :
         [(s.change + s.new) + " setting" + (s.change + s.new === 1 ? "" : "s") + " will change" + (s.stale ? " and " + s.stale + " old setting" + (s.stale === 1 ? "" : "s") + " will be cleared" : "") + ". " + s.ok + " already match."]);
       sendButtons(false);
+      if (st.auto) { setTimeout(function () { if (st.auto && st.step === "send") { doSend(); } }, 0); }
     }, function () { ENTER.send(); });
   };
   function sendProg(d, t) { var p = $("gSendProg"); p.hidden = false; p.max = t; p.value = d; }
@@ -894,8 +939,10 @@
       n.addEventListener("click", function () { show("test"); });
       $("gSendBtns").appendChild(n);
       announce("All settings checked.");
+      if (!checkOnly) { autoNext("test", "All settings saved and checked. Now the test reading."); }
       return;
     }
+    autoStop("Some settings didn't save.");
     var ul = el("ul"); bad.slice(0, 12).forEach(function (r) { ul.appendChild(el("li", null, r.label + ": node has " + (r.current || "(empty)") + ", should be " + r.desired)); });
     if (bad.length > 12) { ul.appendChild(el("li", null, "… and " + (bad.length - 12) + " more")); }
     var det = el("details"); det.appendChild(el("summary", null, "Details")); det.appendChild(ul);
@@ -1039,6 +1086,10 @@
     $("gTestPressed").hidden = false;
     $("gTestPressed").textContent = st.practice ? "Press it again" : "Test again";
     announce(ok ? "Test reading looks right." : "Test reading has problems.");
+    if (st.auto) {
+      if (ok) { autoNext("paperwork", "The test reading looks right. Save the paperwork for this node."); st.autoDone = true; }
+      else { autoStop("The test reading has a problem."); }
+    }
   }
   $("gTestNext").addEventListener("click", function () { show("paperwork"); });
   $("gTestSkip").addEventListener("click", function () {
@@ -1050,6 +1101,7 @@
   // ---- 7 Paperwork (the Advanced tab's exports, so the files are identical) ----
   ENTER.paperwork = function () {
     box("gPaperMsg", "", "");
+    if (st.auto) { st.auto = false; autoBar("ok", "Done: the node is set up and its test reading looks right. Save the paperwork below."); }
     $("gPaperLead").textContent = "Save these for node " + ($("nodeName").value || "(no name)") + ". Setup ID " + (B.gen ? B.gen.configId : "") + ".";
   };
   [["gPaperSheet", "exportSheet"], ["gPaperCsv", "exportCsv"], ["gPaperConfig", "saveProfile"], ["gPaperFormatter", "exportFormatter"]].forEach(function (pair) {

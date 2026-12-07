@@ -694,6 +694,53 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     await textMatches("#gTestResult", "The test reading looks right", 60000);
   });
 
+  // ---- Set up from a file, automatically (2026-12-07, option 1A) ----
+  function autoFile(extra) {
+    var mk = function (a, mode, serial) { return { address: a, model: "solyx14", mode: mode, serial: serial, ttt: 1, values: 3 }; };
+    var j = { tdcMinutes: 20, warmupMs: 5000, nodeName: "Template-01", site: "Creek",
+              sensors: [mk(1, "concurrent", "OLD1"), mk(2, "concurrent", "OLD2"), mk(3, "sequential", "OLD3")].concat(extra || []),
+              models: JSON.parse(require("./test-seed.js")) };
+    var p = path.join(require("os").tmpdir(), "sdi12-auto-test.json"); fs.writeFileSync(p, JSON.stringify(j)); return p;
+  }
+  async function autoStart(file) {
+    await fresh({ ble: true });
+    await page.evaluate(function () { var s = new FakeNode({}).sensors; delete s[5]; window.__bleOpts = { node: { sensors: s } }; window.__testSettleMs = 1000; });
+    assert.ok(await page.isHidden("#gStartAuto"), "only offered with a saved setup file");
+    await page.setInputFiles("#gLoad", file);
+    await page.click("#gStartAuto");
+    await onStep("connect");
+    assert.strictEqual(await page.inputValue("#gAutoName"), "Template-01", "the file's node name, to change");
+    await page.fill("#gPin", "123456");
+    await page.fill("#gAutoName", "");
+    assert.ok(await page.isDisabled("#gConnect"), "a name is needed");
+    await page.fill("#gAutoName", "Creek-07");
+  }
+
+  await check("Set up from a file, automatically: after Connect the app checks, sends and starts the test reading by itself; serials come from the sensors found", async function () {
+    await autoStart(autoFile());
+    await page.click("#gConnect");
+    // No clicks from here until the button press for the test reading.
+    await textMatches("#gTestResult", "Now press the node's button", 120000);
+    assert.ok(/All settings saved and checked/.test(await txt("#gAutoBar")), await txt("#gAutoBar"));
+    var p = await page.evaluate(function () { return window.__sdi12.profile.sensors.map(function (s) { return s.serial; }); });
+    assert.deepStrictEqual(p, ["SX14000000530", "SX14000000367", "SX14000000536"]);
+    assert.strictEqual(await page.inputValue("#nodeName"), "Creek-07");
+    await page.evaluate(function () { window.__ble.pressButton(); });
+    await onStep("paperwork", 60000);
+    assert.ok(/Done: the node is set up/.test(await txt("#gAutoBar")));
+    assert.ok(/node Creek-07/.test(await txt("#gPaperLead")));
+  });
+
+  await check("Set up from a file, automatically: a sensor in the file that isn't on the node pauses the run on Check node, which then works as usual", async function () {
+    await autoStart(autoFile([{ address: 4, model: "solyx14", mode: "concurrent", serial: "OLD4", ttt: 1, values: 3 }]));
+    await page.click("#gConnect");
+    await textMatches("#gAutoBar", "paused", 120000);
+    assert.ok(/don't match the file/.test(await txt("#gAutoBar")));
+    assert.ok(/Sensor 4 \(METER Solyx 14\) is in the saved setup but didn't answer/.test(await txt("#gCheckResult")), await txt("#gCheckResult"));
+    await page.click("#gCheckBtns button:has-text('Use the sensors found instead')");
+    await onStep("sensors");
+  });
+
   await check("bench 2026-12-02: after connecting again through the list and reconnecting, every line arrives once (no second listener)", async function () {
     await bleToSensors({ sameDevice: true });
     await page.evaluate(function () { window.__ble.drop(); });

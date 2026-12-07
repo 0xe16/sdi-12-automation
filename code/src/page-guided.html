@@ -118,6 +118,7 @@
 
 <main id="guided" role="tabpanel" aria-labelledby="tabGuided">
   <ol class="g-steps" id="gSteps" aria-label="Steps"></ol>
+  <div id="gAutoBar" role="status" aria-live="polite"></div>
   <div id="gAlert"></div>
 
   <section class="g-card" data-step="start">
@@ -131,6 +132,7 @@
       </div>
     </div>
     <div class="g-choices">
+      <button class="g-choice" id="gStartAuto" hidden><b>Set up a node from this file, automatically</b><span>Connect, then the app checks the sensors, sends the setup and checks the test reading by itself. It stops only when it needs you.</span></button>
       <button class="g-choice" id="gStartSetup"><b>Set up a node</b><span id="gStartSetupHint">Connect, add sensors, send the settings, test and print the paperwork.</span></button>
       <button class="g-choice" id="gStartCheck"><b>Check a node that's already set up</b><span id="gStartCheckHint">Connect and check that its settings are all there.</span></button>
       <button class="g-choice" id="gStartPractice"><b>Practise without hardware</b><span>A pretend node with pretend sensors, for training.</span></button>
@@ -147,6 +149,11 @@
       <label for="gPrefix">Node ID starts with <span class="g-muted">(optional)</span></label>
       <input type="text" id="gPrefix" autocomplete="off" autocapitalize="off" spellcheck="false">
       <small>Shortens the list of nodes to choose from. Remembered on this computer.</small>
+    </div>
+    <div class="g-field" id="gAutoNameField" hidden>
+      <label for="gAutoName">Name for this node</label>
+      <input type="text" id="gAutoName" autocomplete="off">
+      <small>Used on the paperwork. Change it if this node is not the one the file was saved from.</small>
     </div>
     <div class="g-field">
       <label for="gPin">PIN</label>
