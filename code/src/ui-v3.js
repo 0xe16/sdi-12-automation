@@ -600,6 +600,46 @@
     client = null; transport = null; logLine("i", "Disconnected."); setStatus("Disconnected."); updateButtons();
     clearDiff();
   }
+  // ATZ / AT+FDR restart the node (bench 2026-12-08): no OK, the Bluetooth link closes. Expect it: no timeout error and
+  // no lost-link banner, then reconnect to the same node by itself (no Bluetooth list), with the PIN as usual.
+  // After AT+FDR the sub-band is 0 and the node can't join our network, so it is set back to 2 with one more restart.
+  // Caller holds the busy flag. Returns the reconnect result ({ ok, error, ... }).
+  var restarting = false;
+  async function restartNode(cmd) {
+    restarting = true;
+    try {
+      var fdr = /FDR/i.test(cmd), r = await restartOnce(cmd);
+      if (fdr && r.ok) {
+        logLine("i", "Factory reset done. It also set the network sub-band to 0, so the node can't join our network: setting it back to " + LAB_SUBBAND + " (one more restart).");
+        try { await client.command("AT+CHE=" + LAB_SUBBAND); } catch (e) { /* reported below by the read-back */ }
+        r = await restartOnce("ATZ");
+        if (r.ok) {
+          logLine("i", "Factory reset finished. The node's settings are factory values now: send a setup (Push + verify, or Send in the guided steps).");
+          msg("cfgMsg", "warn", "Factory reset finished: the node has factory settings (its keys are kept). Push + verify to put a setup back.");
+        }
+      }
+      return r;
+    } finally { restarting = false; }
+  }
+  async function restartOnce(cmd) {
+    logLine("i", "The node restarts after " + cmd + " and its Bluetooth link drops for a moment. The app reconnects by itself.");
+    try { await client.command(cmd, 3000); } catch (e) { /* expected: the node restarts without an OK */ }
+    if (transport instanceof FakeNode) {   // the built-in fake node has no link to drop: just unlock again
+      await sleep(300); await unlockAndRead(); logLine("i", "Node restarted."); return { ok: !!client };
+    }
+    for (var w = 0; w < 50 && client; w++) { await sleep(100); }   // the link closes at once on the bench
+    if (client) { await unlockAndRead(); logLine("i", "Node restarted (the link stayed up)."); return { ok: true }; }
+    await sleep(window.__testRetryMs || 5000);   // the node's bootloader runs first; tests shorten the waits
+    var r = null;
+    for (var i = 0; i < 15 && !(r && r.ok); i++) {
+      if (i > 0) { await sleep(window.__testRetryMs || 3000); }
+      r = await reconnectSame(); busy = true; updateButtons();   // reconnectSame clears busy; the caller still holds it
+    }
+    if (r && r.ok) { logLine("i", "Node restarted and reconnected."); return r; }
+    logLine("!", "Couldn't reconnect after the restart. Press the node's button for 1–3 s, then Connect.");
+    return r || { ok: false, error: "Not connected" };
+  }
+
   $("connect").addEventListener("click", connect);
   $("disconnect").addEventListener("click", disconnect);
 
@@ -851,17 +891,27 @@
   $("showAll").addEventListener("change", function () { renderDiff(lastRows); });
   function progress(done, total) { var p = $("prog"); p.hidden = false; p.max = total; p.value = done; }
   async function readAndDiff() { var st = await readNodeState(client, progress); var rows = diffState(st, gen.expected); renderDiff(rows); return rows; }
+  // Bench 2026-12-08: a node that isn't on the network reads DR=0 whatever was sent. Say why, in the result message.
+  async function netNote(rows) {
+    if (!rows.some(function (r) { return r.label === "DR" && r.status !== "ok"; })) { return ""; }
+    var n = await readNetwork(client);
+    if (n.subband !== null && n.subband !== LAB_SUBBAND) { return " DR reads 0 because the node isn't on the network: its sub-band is " + n.subband + " (ours is " + LAB_SUBBAND + "). Use Command: Set sub-band " + LAB_SUBBAND + " + restart, then Push + verify."; }
+    if (n.joined === false) { return " DR reads 0 because the node hasn't joined the network yet (AT+NJS=0). Wait a minute, then Verify."; }
+    return "";
+  }
 
   $("btnRead").addEventListener("click", function () {
     withBusy(async function () {
       var rows = await readAndDiff(), s = summarize(rows);
-      msg("cfgMsg", s.ok === rows.length ? "ok" : "warn", s.ok === rows.length ? "Node matches the config." : "Node differs: " + (rows.length - s.ok) + " of " + rows.length + " settings" + (s.stale ? ", " + s.stale + " leftover (a push clears them)" : "") + ".");
+      var nn = await netNote(rows);
+      msg("cfgMsg", s.ok === rows.length ? "ok" : "warn", s.ok === rows.length ? "Node matches the config." : "Node differs: " + (rows.length - s.ok) + " of " + rows.length + " settings" + (s.stale ? ", " + s.stale + " leftover (a push clears them)" : "") + "." + nn);
     });
   });
   $("btnVerify").addEventListener("click", function () {
     withBusy(async function () {
       var rows = await readAndDiff(), bad = rows.filter(function (r) { return r.status !== "ok"; });
-      msg("cfgMsg", bad.length ? "bad" : "ok", bad.length ? bad.length + " of " + rows.length + " settings do not match." : "Verified: all " + rows.length + " settings match.");
+      var nn = await netNote(rows);
+      msg("cfgMsg", bad.length ? "bad" : "ok", bad.length ? bad.length + " of " + rows.length + " settings do not match." + nn : "Verified: all " + rows.length + " settings match.");
     });
   });
   $("btnPush").addEventListener("click", function () {
@@ -874,7 +924,7 @@
         return;
       }
       var rows = await readAndDiff(), bad = rows.filter(function (r) { return r.status !== "ok"; });
-      var note = warnings.length ? " Node notes: " + warnings.join(" | ") : "";
+      var note = (warnings.length ? " Node notes: " + warnings.join(" | ") : "") + await netNote(rows);
       msg("cfgMsg", bad.length ? "bad" : "ok", bad.length ? "Pushed " + gen.commands.length + " commands (config " + id + "); " + bad.length + " settings do not read back." + note : "Pushed " + gen.commands.length + " commands (config " + id + "). Read back: all " + rows.length + " match." + note);
     });
   });
@@ -888,6 +938,10 @@
     var t = parseFloat($("consoleTimeout").value), o = opts();
     var ms = t > 0 ? t * 1000 : (/!/.test(cmd) ? o.sensorTimeoutMs : o.timeoutMs);
     busy = true; updateButtons(); applyOpts();
+    if (isRestartCommand(cmd)) {
+      restartNode(cmd).catch(function (e) { logLine("!", e.message); }).then(function () { busy = false; updateButtons(); });
+      return;
+    }
     client.command(cmd, ms).then(function (r) { if (!r.ok) { logLine("i", "Node reported an error."); } },
       function (e) { logLine("!", e.message + " (no OK within " + Math.round(ms / 1000) + " s)"); })
       .then(function () { busy = false; updateButtons(); if (client) { $("consoleInput").focus(); } });
@@ -906,7 +960,10 @@
     ["Data mode", ["AT+ALLDATAMOD=?", "AT+DATAUP=?"]], ["12 V warm-up", "AT+12VT=?"],
     ["Slot 1", ["AT+COMMAND1=?", "AT+DATACONV1=?"]],
     ["Clear slots 1-F", "AT+CMDEAR=1,15", "Erase command slots 1-F on the node?"],
-    ["Reset node", "ATZ", "Reset (reboot) the node? Bluetooth will disconnect."]
+    ["Network: joined? sub-band", ["AT+NJS=?", "AT+CHE=?"]],
+    ["Set sub-band " + LAB_SUBBAND + " + restart", ["AT+CHE=" + LAB_SUBBAND, "ATZ"], "Set the node's network sub-band to " + LAB_SUBBAND + " and restart it? Bluetooth drops for a moment; the app reconnects by itself."],
+    ["Reset node", "ATZ", "Reset (reboot) the node? Bluetooth drops for a moment; the app reconnects by itself."],
+    ["Factory reset (keeps keys)", "AT+FDR", "Reset all of the node's settings to factory defaults? The LoRaWAN keys are kept. The node restarts twice (the app sets the network sub-band back to " + LAB_SUBBAND + "); send a setup afterwards."]
   ];
   function fillA(cmd) { return cmd.replace(/\{a\}/g, $("cmdAddr").value); }
   async function sendMany(cmds) {
@@ -917,6 +974,7 @@
       for (var i = 0; i < cmds.length; i++) {
         var ms = /!/.test(cmds[i]) ? o.sensorTimeoutMs : o.timeoutMs;
         hist.push(cmds[i]); hpos = hist.length;
+        if (isRestartCommand(cmds[i])) { var rr = await restartNode(cmds[i]); if (!rr.ok) { break; } continue; }
         try { var r = await client.command(cmds[i], ms); if (!r.ok) { logLine("i", "Node reported an error."); } }
         catch (e) { logLine("!", e.message + " (no OK within " + Math.round(ms / 1000) + " s)"); if (/Not connected/.test(e.message)) { break; } }
       }
@@ -973,7 +1031,7 @@
     get client() { return client; }, get busy() { return busy; }, get fwVersion() { return fwVersion; },
     onLog: null, onDisconnect: null,
     log: logLine, opts: opts, connect: connect, disconnect: disconnect, reconnect: reconnectSame,
-    get canReconnect() { return !!lastBle; },
+    get canReconnect() { return !!lastBle; }, get restarting() { return restarting; }, restartNode: restartNode,
     setBusy: function (b) { busy = !!b; updateButtons(); },
     setProfile: function (p) { profile = p; $("tdcMin").value = p.tdcMinutes; $("warmup").value = p.warmupMs; renderSensors(); refresh(); return gen; },
     refresh: function () { renderSensors(); refresh(); return gen; },

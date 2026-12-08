@@ -212,6 +212,7 @@
   B.onDisconnect = function () {
     updatePill();
     if (st.expectDrop) { st.expectDrop(); return; }   // the Test step expects the drop a button press causes
+    if (B.restarting) { return; }                     // ATZ / AT+FDR: the app expects the drop and reconnects by itself
     if (st.planned) { hideLink(); return; }           // the app closed the link itself (new node, another node): no banner
     showLink(plain(new Error("Not connected: the connection was closed.")));
   };
@@ -900,13 +901,15 @@
     work(async function () {
       box("gSendSummary", "ok", "Reading the node's settings…");
       var rows = diffState(await readNodeState(B.client, sendProg), B.gen.expected), s = summarize(rows);
+      st.net = await readNetwork(B.client);
       $("gSendProg").hidden = true;
       if (check) {
         reportVerify(rows, true);
         return;
       }
-      box("gSendSummary", s.ok === rows.length ? "ok" : "warn", s.ok === rows.length ? "The node already has exactly this setup. You can still send it again." :
-        [(s.change + s.new) + " setting" + (s.change + s.new === 1 ? "" : "s") + " will change" + (s.stale ? " and " + s.stale + " old setting" + (s.stale === 1 ? "" : "s") + " will be cleared" : "") + ". " + s.ok + " already match."]);
+      var nt = netText(false), same = s.ok === rows.length;
+      box("gSendSummary", same && !nt ? "ok" : "warn", [same ? "The node already has exactly this setup. You can still send it again." :
+        (s.change + s.new) + " setting" + (s.change + s.new === 1 ? "" : "s") + " will change" + (s.stale ? " and " + s.stale + " old setting" + (s.stale === 1 ? "" : "s") + " will be cleared" : "") + ". " + s.ok + " already match."].concat(nt ? [el("p", null, nt)] : []));
       sendButtons(false);
       if (st.auto) { setTimeout(function () { if (st.auto && st.step === "send") { doSend(); } }, 0); }
     }, function () { ENTER.send(); });
@@ -918,14 +921,47 @@
     send.addEventListener("click", doSend);
     b.appendChild(send);
   }
+  // Bench 2026-12-08: after a factory reset the node's sub-band was 0, so it never joined our network, and a node
+  // that isn't on the network reads DR=0 whatever was sent ("1 of 51 settings didn't save", which stopped the
+  // automatic setup). The Send step checks the network first, fixes the sub-band (with a restart), and waits for
+  // the node to join before it checks the settings.
+  function wrongSubband() { return !!(st.net && st.net.subband !== null && st.net.subband !== undefined && st.net.subband !== LAB_SUBBAND); }
+  function netText(after) {
+    if (wrongSubband()) {
+      return "The node's network setting (sub-band) is " + st.net.subband + ", but our network uses " + LAB_SUBBAND + ", so the node can't join it. This happens after a factory reset. " +
+        (st.mode === "check" ? "Send this setup to the node to fix it." : "Sending fixes it: the app sets it to " + LAB_SUBBAND + " and restarts the node first (about a minute more).");
+    }
+    if (st.net && st.net.joined === false) {
+      return after ? "The node hasn't joined the network, so its data rate reads 0. Check that a gateway is in range and that the node is registered in The Things Stack, then press Send again."
+                   : "The node isn't on the network yet. Sending still works; the app waits for it to join before checking.";
+    }
+    return "";
+  }
+  async function waitJoin() {
+    var started = Date.now(), limit = window.__testJoinMs || 120000;
+    while (st.net && st.net.joined === false && Date.now() - started < limit) {
+      box("gSendResult", "ok", "Waiting for the node to join the network (usually under a minute)… " + Math.round((Date.now() - started) / 1000) + " s");
+      await sleep(st.practice ? 500 : (window.__testRetryMs || 5000));
+      st.net = await readNetwork(B.client);
+    }
+  }
   function doSend() {
     work(async function () {
+      if (wrongSubband()) {
+        box("gSendResult", "ok", "Setting the network sub-band to " + LAB_SUBBAND + " and restarting the node…");
+        await B.client.command("AT+CHE=" + LAB_SUBBAND);
+        var rs = await B.restartNode("ATZ");
+        if (!rs.ok) { throw new Error("Not connected: the node didn't come back after the restart."); }
+        st.net = await readNetwork(B.client);
+      }
       box("gSendResult", "ok", st.practice ? "Sending…" : "Sending… (about 10 s)");
       var warnings = await pushCommands(B.client, B.gen.commands, sendProg);
+      await waitJoin();
       box("gSendResult", "ok", "Checking every setting…");
       var rows = diffState(await readNodeState(B.client, sendProg), B.gen.expected);
       $("gSendProg").hidden = true;
-      B.log("i", "Guided: sent config " + B.gen.configId + (warnings.length ? " (node notes: " + warnings.join(" | ") + ")" : "") + ".");
+      var bad = rows.filter(function (r) { return r.status !== "ok"; }).length;
+      B.log("i", "Guided: sent config " + B.gen.configId + (bad ? " (" + bad + " of " + rows.length + " settings didn't save)" : "") + (warnings.length ? " (node notes: " + warnings.join(" | ") + ")" : "") + ".");
       reportVerify(rows, false);
     }, function () { ENTER.send(); });   // a drop mid-send: after Reconnect, look at the node again, then Send again
   }
@@ -947,7 +983,7 @@
     if (bad.length > 12) { ul.appendChild(el("li", null, "… and " + (bad.length - 12) + " more")); }
     var det = el("details"); det.appendChild(el("summary", null, "Details")); det.appendChild(ul);
     box(checkOnly ? "gSendSummary" : "gSendResult", checkOnly ? "warn" : "bad", [el("strong", null, bad.length + " of " + rows.length + " settings " + (checkOnly ? "don't match this setup." : "didn't save.")),
-      checkOnly ? "Send this setup to the node to fix them." : "Press Send again. If it keeps failing, move closer to the node.", det]);
+      netText(true) || (checkOnly ? "Send this setup to the node to fix them." : "Press Send again. If it keeps failing, move closer to the node."), det]);
     sendButtons(!checkOnly);
     if (checkOnly) { $("gSendGo").textContent = "Send this setup to the node"; }
   }

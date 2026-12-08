@@ -26,6 +26,7 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     if (errors.length) { console.log("STOP  the page crashed while loading, so no check can pass:\n      " + errors.join("\n      ")); await browser.close(); process.exit(1); }
   }
   async function check(name, fn) {
+    if (process.env.ONLY && !new RegExp(process.env.ONLY).test(name)) { return; }   // ONLY=<regex>: run just the matching checks
     var t0 = Date.now();
     try { await fn(); assert.deepStrictEqual(errors, [], "page errors"); passed++; console.log("PASS  " + name + "  (" + ((Date.now() - t0) / 1000).toFixed(1) + " s)"); }
     catch (e) { failed++; console.log("FAIL  " + name + "\n      " + (e && e.message ? e.message.split("\n").slice(0, 6).join("\n      ") : e)); process.exitCode = 1; }
@@ -671,6 +672,28 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     await page.click("#gCheckBtns button:has-text('Keep these sensors')");
     await onStep("sensors");
   }
+
+  await check("Send after a factory reset (bench 2026-12-08): sub-band 0 is found, fixed with a restart the app expects, the app waits for the join, then all 51 settings check out; a node that never joins is explained and logged as not saved", async function () {
+    await bleToSensors({ node: { che: "0", joinMs: 300 } });
+    await page.evaluate(function () { window.__testRetryMs = 100; });
+    await page.click("#gSensorsDone");
+    await page.fill("#gNodeName", "Bench-01");
+    await page.click("#gReviewNext");
+    await textMatches("#gSendSummary", "sub-band\\) is 0, but our network uses 2", 60000);
+    await page.click("#gSendGo");
+    await textMatches("#gSendResult", "All 51 settings saved and checked", 90000);
+    var l = await page.textContent("#gLog");
+    assert.ok(/> AT\+CHE=2/.test(l) && /> ATZ/.test(l) && /Node restarted and reconnected/.test(l), "sub-band set, node restarted and reconnected");
+    assert.ok(await page.isHidden("#gLink"), "no lost-link banner for the expected restart");
+    assert.strictEqual(await page.evaluate(function () { return window.__ble.node.state.DR; }), "3");
+    // Now a node that doesn't join: the result says why, and the log line says the settings didn't save.
+    await page.evaluate(function () { window.__testJoinMs = 300; var n = window.__ble.node; n.joined = false; clearTimeout(n.joinTimer); });
+    await page.click("[data-step=send] [data-back]"); await onStep("review"); await page.click("#gReviewNext");
+    await textMatches("#gSendSummary", "isn't on the network yet", 60000);
+    await page.click("#gSendGo");
+    await textMatches("#gSendResult", "hasn't joined the network, so its data rate reads 0", 90000);
+    assert.ok(/sent config \w+ \(1 of 51 settings didn't save\)/.test(await page.textContent("#gLog")), "log line says it didn't save");
+  });
 
   await check("Test reading on a real node: note the last record first, the button press drops the link, the app waits while the node is busy, reconnects by itself and finds the new reading", async function () {
     // Like the bench (2026-12-01): busy for a while after the press (PIN unanswered, AT_BUSY_ERROR), records printed
