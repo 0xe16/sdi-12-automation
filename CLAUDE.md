@@ -165,7 +165,7 @@ Payload (FPort 2, 27 bytes): BAT(2, top bit = interrupt flag, mask 0x7FFF) + VER
 - Characterize each sensor type (C! support, ttt, value count, warm-up, current). Only Solyx 14 is verified. Hydros 21 byte-count question open. Solyx 14: start reply says 4 values but D0 returns 3; a fourth may live in D1 (untested). The padding slot stays for now.
 - Sensors per 12 V rail and battery-life model (12 V rail 100 mA). With up to 9 sensors allowed, the rail current is not checked yet.
 - More than 9 sensors would need letter addresses (SDI-12 allows A–Z, a–z): master formatter, re-addressing and node support all untested.
-- Range policy: SF7 (DR3) needs a good link; the fallback would be `AT+DATAUP=1` plus a decoder that reassembles pieces.
+- Range policy: SF7 (DR3) needs a good link; the fallback would be `AT+DATAUP=1` plus a decoder that reassembles pieces. **ADR considered and declined (2026-12-08, option A):** keep `AT+ADR=0` + `AT+DR=3`. With `ADR=1` the node starts at DR0 after every join (11-byte limit, so our 27-byte payloads arrive empty) and the network can lower it again on a weak link; the Test reading can't see that (it reads the node's stored record). Options left for later: ADR with a minimum data rate set in The Things Stack, or ADR with split payloads (`DATAUP=1`).
 - Firmware OTA.
 - `AT+COMMANDx` 4th number (validation: 1 = printable, 3 = CRC, with up to 3 resends by the node). The generator uses 0 on C!/D0! slots; turning it on would guard deployed readings against garbled replies but changes the verified config. Deferred 2026-12-02: test after release.
 
