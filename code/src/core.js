@@ -794,9 +794,15 @@ function FakeNode(opts) {
   this.onLine = null;
   this.buf = "";
   this.state = {
-    ALLDATAMOD: "0", DATAUP: "0", "12VT": "5000", TDC: "1200000", ADR: "1", DR: "0",
+    ALLDATAMOD: "0", DATAUP: "0", "12VT": "5000", TDC: "1200000", ADR: "1", DR: "0", CHE: opts.che || "2",
     COMMAND: {}, DATACONV: {}, DATACUT: {}
   };
+  // LoRaWAN join (bench 2026-12-08): the node joins our network only on sub-band 2 (AT+CHE=2, applied at a restart).
+  // While it isn't joined, AT+DR=3 answers OK but AT+DR=? reads 0. opts.joined: false starts it unjoined.
+  this.activeChe = this.state.CHE;
+  this.joined = opts.joined !== false && this.activeChe === "2";
+  this.joinMs = opts.joinMs !== undefined ? opts.joinMs : 1500;
+  this.onRestart = null;   // the pretend Bluetooth device drops its link here, like the real node
   var st = this.state;
   var oldCmds = ["1C!,0,2,0", "2C!,0,2,0", "3C!,2,2,0", "1D0!,0,0,0", "2D0!,0,0,0", "3D0!,0,0,0"];
   oldCmds.forEach(function (c, i) { st.COMMAND[slotName(i + 1)] = c; });
@@ -847,6 +853,13 @@ FakeNode.prototype._handle = function (line) {
   var cf = /^AT\+CFGDEV=([^,]+),(\d+)(?:,(\d+))?$/i.exec(line);
   if (cf) { this._cfgdev(line, cf[1], cf[3] === "1"); return; }
   if (/^AT\+VER=\?$/i.test(line)) { this._emit(["US915 v" + this.firmware, "OK"]); return; }
+  if (/^ATZ$/i.test(line)) { this._restart(); return; }
+  if (/^AT\+FDR$/i.test(line)) {
+    // Bench 2026-12-08: factory values for the settings, sub-band 0; the command slots and DATACONVs are kept.
+    Object.assign(st, { ALLDATAMOD: "0", "12VT": "1000", ADR: "1", DR: "0", TDC: "1200000", CHE: "0" });
+    this._restart(); return;
+  }
+  if (/^AT\+NJS=\?$/i.test(line)) { this._emit([this.joined ? "1" : "0", "OK"]); return; }
   var m = /^AT\+([A-Z0-9]+)(?:=(.*))?$/i.exec(line);
   if (!m) { this._emit(["AT_ERROR"]); return; }
   var name = m[1].toUpperCase();
@@ -886,8 +899,9 @@ FakeNode.prototype._handle = function (line) {
     return;
   }
   if (name in st && typeof st[name] === "string") {
-    if (query) { this._emit([st[name], "OK"]); return; }
+    if (query) { this._emit([name === "DR" && !this.joined ? "0" : st[name], "OK"]); return; }
     var out = [];
+    if (name === "CHE") { out.push("Attention:Take effect after ATZ"); }
     if (name === "DR" && st.ADR !== "0") { out.push("Attention:Take effect after AT+ADR=0"); }
     st[name] = val;
     out.push("OK");
@@ -895,6 +909,18 @@ FakeNode.prototype._handle = function (line) {
     return;
   }
   this._emit(["AT_ERROR"]);
+};
+
+// ATZ / AT+FDR (bench 2026-12-08): the node restarts at once with no OK, printing its bootloader line; its Bluetooth
+// link closes. It then needs the PIN again and joins the network (only on sub-band 2) after a while.
+FakeNode.prototype._restart = function () {
+  var self = this;
+  this._emit(["", "Dragino OTA bootloader US915 v1.3"]);
+  this.authed = !this.requirePin; this.pinSeen = false; this.joined = false;
+  this.activeChe = this.state.CHE;
+  clearTimeout(this.joinTimer);
+  if (this.activeChe === "2") { this.joinTimer = setTimeout(function () { self.joined = true; }, this.joinMs); }
+  setTimeout(function () { if (self.onRestart) { self.onRestart(); } }, 20);
 };
 
 // Single-command sensor access, like the real AT+CFGDEV: echo, "RETURN DATA:", the replies, OK.
@@ -1316,6 +1342,20 @@ function summarize(rows) {
   return s;
 }
 
+// ATZ and AT+FDR restart the node (no OK; the Bluetooth link closes): the app expects that and reconnects.
+function isRestartCommand(cmd) { return /^(ATZ|AT\+FDR)$/i.test(String(cmd || "").trim()); }
+// Our network's US915 sub-band (bench 2026-12-08: after a factory reset the node had AT+CHE=0 and never joined).
+var LAB_SUBBAND = "2";
+// Is the node on the network, and on which sub-band? { joined: true|false|null, subband: "2"|...|null } (null = no answer).
+async function readNetwork(client) {
+  var out = { joined: null, subband: null };
+  try { var j = await client.command("AT+NJS=?"); if (j.ok) { out.joined = /^1\b/.test(j.reply.trim()); } }
+  catch (e) { if (/Not connected/i.test(e.message)) { throw e; } }
+  try { var c = await client.command("AT+CHE=?"); if (c.ok) { out.subband = c.reply.trim().split(/\s+/)[0] || null; } }
+  catch (e2) { if (/Not connected/i.test(e2.message)) { throw e2; } }
+  return out;
+}
+
 async function pushCommands(client, commands, progress) {
   var warnings = [];
   for (var i = 0; i < commands.length; i++) {
@@ -1336,7 +1376,7 @@ if (typeof module !== "undefined") {
   module.exports = {
     CATALOG: CATALOG, EXAMPLE_MODELS: EXAMPLE_MODELS, useExampleModels: useExampleModels, legacyModels: legacyModels, fieldMaxText: fieldMaxText, generateConfig: generateConfig, buildSlots: buildSlots, validateProfile: validateProfile,
     AtClient: AtClient, FakeNode: FakeNode, readNodeState: readNodeState, diffState: diffState, summarize: summarize,
-    pushCommands: pushCommands, isEmptyReply: isEmptyReply, slotName: slotName, sleep: sleep, setFormatterTemplate: function (t) { FORMATTER_TEMPLATE = t; },
+    pushCommands: pushCommands, isRestartCommand: isRestartCommand, readNetwork: readNetwork, LAB_SUBBAND: LAB_SUBBAND, isEmptyReply: isEmptyReply, slotName: slotName, sleep: sleep, setFormatterTemplate: function (t) { FORMATTER_TEMPLATE = t; },
     readFirmware: readFirmware, parseVersion: parseVersion, versionAtLeast: versionAtLeast,
     parseId: parseId, probeAddress: probeAddress, detectSensors: detectSensors, parseAddressList: parseAddressList,
     sensorsFromDetection: sensorsFromDetection, parseStoredRecords: parseStoredRecords, suggestModes: suggestModes, maxAddress: maxAddress, STORED_RECORD_MAX: STORED_RECORD_MAX, isRadioNoise: isRadioNoise, findCatalogModel: findCatalogModel, testRead: testRead, readdressSensor: readdressSensor, identifyAddress: identifyAddress, identifyAt: identifyAt, draftFromModel: draftFromModel, blankDraft: blankDraft,

@@ -46,6 +46,7 @@ var BLE_MOCK = function (deveui) {
       };
       // The real node's button press while connected: it stores a reading and drops Bluetooth at once.
       st.pressButton = function () { node.pressButton(); st.drop(); };
+      node.onRestart = function () { st.drop(); };   // ATZ / AT+FDR: the real node restarts and its link closes
       ch.properties = { write: true, notify: true };
       ch.startNotifications = async function () { return ch; };
       ch.writeValueWithResponse = async function (buf) {
@@ -95,6 +96,7 @@ var BLE_MOCK = function (deveui) {
     if (GUIDED) { await page.click("#tabAdvanced"); }
   }
   async function check(name, fn) {
+    if (process.env.ONLY && !new RegExp(process.env.ONLY).test(name)) { return; }   // ONLY=<regex>: run just the matching checks
     var t0 = Date.now();
     try {
       await fn();
@@ -733,6 +735,36 @@ var BLE_MOCK = function (deveui) {
     await cmd("Reset node");
     assert.ok(/Reset \(reboot\) the node/.test(dialogs.pop()));
     assert.ok(!/> ATZ/.test(await log()));
+  });
+
+  await check("[Console] Reset node and Factory reset: the restart is expected (no timeout), the app reconnects by itself; factory reset sets the sub-band back to 2", async function () {
+    await fresh({ ble: true });
+    await page.evaluate(function () { window.__testRetryMs = 100; });
+    await connectBle({ sameDevice: true, node: { joinMs: 200 } });
+    await textMatches("#status", "FW v1\\.3\\.2");
+    await cmd("Reset node");
+    await textMatches("#log", "Node restarted and reconnected", 30000);
+    await idle();
+    var l = await log();
+    assert.ok(/> ATZ/.test(l) && /Dragino OTA bootloader/.test(l), "ATZ sent, node restarted");
+    assert.ok(!/Timed out waiting for reply to ATZ/.test(l), "no timeout error for an expected restart");
+    assert.ok(/Connected \(BLE\)/.test(await txt("#status")), "connected again");
+    if (GUIDED) { assert.ok(await page.isHidden("#gLink"), "no lost-link banner"); }
+    await cmd("Factory reset (keeps keys)");
+    assert.ok(/factory defaults\? The LoRaWAN keys are kept/.test(dialogs.pop()), "asks first");
+    await textMatches("#log", "Factory reset finished", 30000);
+    await idle();
+    l = await log();
+    assert.ok(/> AT\+FDR/.test(l) && /> AT\+CHE=2/.test(l), "factory reset, then the sub-band set back");
+    assert.ok(!/Timed out waiting for reply to AT\+FDR/.test(l));
+    assert.strictEqual(await page.evaluate(function () { return window.__ble.node.state.CHE; }), "2");
+    assert.strictEqual(await page.evaluate(function () { return window.__ble.node.state.ALLDATAMOD; }), "0", "settings are factory values");
+    await textMatches("#cfgMsg", "Factory reset finished");
+    // A node that isn't on the network: Verify says why DR reads 0.
+    await page.evaluate(function () { var n = window.__ble.node; n.joined = false; clearTimeout(n.joinTimer); });
+    await addByHand(1);
+    await page.click("#btnVerify"); await idle();
+    await textMatches("#cfgMsg", "hasn't joined the network yet");
   });
 
   await check("[Console] User-saved custom buttons: saved, kept after reload, removable", async function () {
