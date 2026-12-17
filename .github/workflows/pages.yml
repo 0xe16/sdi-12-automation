@@ -1,0 +1,67 @@
+# Builds the tool, runs every test, and publishes it to GitHub Pages (https://0xe16.github.io/sdi-12-automation/).
+# Nothing is published unless the core tests and the page tests (guided, feature checklist, v3) all pass.
+# Runs on every push to main (e.g. a merged pull request), and by hand from the Actions tab
+# (Publish to GitHub Pages > Run workflow). The repo is public, so Pages needs no paid plan.
+# One-time setup (already done): repo Settings > Pages > Source: "GitHub Actions".
+name: Publish to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: code
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Core tests
+        run: node tests-core.js
+      - name: Build (single-file pages + dist/ site with offline service worker)
+        run: node build.js
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: code/dist
+
+  ui-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: code
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: code/package-lock.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Page tests (guided, feature checklist on v3 and Advanced, v3)
+        run: npm run test:ui
+
+  deploy:
+    needs: [build, ui-tests]
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

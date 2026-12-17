@@ -1,0 +1,21 @@
+{
+  "name": "sdi12-node-setup",
+  "private": true,
+  "description": "Sets up a Dragino SDI-12-LB/LS LoRaWAN node and its SDI-12 sensors over Web Bluetooth.",
+  "scripts": {
+    "build": "node build.js",
+    "serve": "node serve.js",
+    "test:core": "node tests-core.js",
+    "test:guided": "node ui-test-guided.js",
+    "test:parity": "node ui-test-parity.js && node ui-test-parity.js guided",
+    "test:v3": "node ui-test-v3.js",
+    "test:ui": "node build.js && npm run test:guided && npm run test:parity && npm run test:v3",
+    "test": "npm run test:core && npm run test:ui"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
