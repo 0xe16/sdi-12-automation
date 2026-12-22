@@ -30,11 +30,12 @@
   }
 
   // ---- Console: everything goes here ----
+  var logScroll = 0;
   function logLine(dir, text) {
     var t = new Date().toTimeString().slice(0, 8);
     var log = $("log");
-    log.textContent += t + " " + dir + " " + text + "\n";
-    log.scrollTop = log.scrollHeight;
+    log.appendChild(document.createTextNode(t + " " + dir + " " + text + "\n"));   // appending keeps a long log fast
+    if (!logScroll) { logScroll = requestAnimationFrame(function () { logScroll = 0; log.scrollTop = log.scrollHeight; }); }
     if (window.__sdi12 && window.__sdi12.onLog) { window.__sdi12.onLog(t, dir, text); }
   }
   function msg(boxId, kind, text) {
@@ -52,7 +53,7 @@
       idTimeoutMs: parseInt($("idTimeoutMs").value, 10) || 10000,
       namePrefix: $("namePrefix").value,
       eol: $("eol").value, pin: $("pin").value, pinFormat: $("pinFormat").value || "{pin}",
-      chunk: parseInt($("chunk").value, 10) || 20, chunkDelay: parseInt($("chunkDelay").value, 10) || 0
+      chunk: parseInt($("chunk").value, 10) || 20, chunkDelay: parseInt($("chunkDelay").value, 10) || 0, lateMs: window.__testLateMs   // tests shorten it
     };
   }
   function applyOpts() { if (client) { client.setOptions(opts()); } }
@@ -78,7 +79,7 @@
     $("useScan").disabled = busy || sensorsFromDetection(scanRes).length === 0;
     $("btnNext").disabled = !c || busy || freeAddresses().length === 0;
     document.querySelectorAll("#sensorRows .rowAct button, #sensorRows .rowAct select").forEach(function (e) { e.disabled = !c || busy; });
-    $("scanWhy").textContent = !c ? "Not connected (node drops BLE after 60 s idle; press its button 1-3 s)." : (busy ? "Busy." : "");
+    $("scanWhy").textContent = !c ? "Not connected. Press the node's button for 1-3 s, then Connect." : (busy ? "Busy." : "");
   }
   function syncConn() {
     var ble = $("connBle").checked;
@@ -93,7 +94,20 @@
   var LIB_KEY = "sdi12.models";
   function libRead() { try { return JSON.parse(localStorage.getItem(LIB_KEY) || "{}"); } catch (e) { return {}; } }
   function libWrite(obj) { try { localStorage.setItem(LIB_KEY, JSON.stringify(obj)); } catch (e) { logLine("!", "Could not store sensor models in this browser: " + e.message); } }
-  function libSave(keys) { var lib = libRead(), add = exportModels(keys); Object.keys(add).forEach(function (k) { lib[k] = add[k]; }); libWrite(lib); }
+  // Types learned from the practice node stay out of the browser's storage: its pretend sensors report the same
+  // models as real ones, so names typed in practice would be used for real sensors (decided 2026-12-22).
+  function libSave(keys) { var lib = libRead(), add = exportModels(keys); Object.keys(add).forEach(function (k) { if (!add[k].practice) { lib[k] = add[k]; } }); libWrite(lib); }
+  // A real node is about to be used: forget the practice types, and the sensors in the table that use them.
+  function dropPractice() {
+    var gone = dropPracticeModels();
+    if (!gone.length) { return; }
+    importModels(libRead());   // a stored type that practice had replaced comes back
+    var n = profile.sensors.length;
+    profile.sensors = profile.sensors.filter(function (s) { return gone.indexOf(s.model) < 0; });
+    if (draft && draft.practice) { closeLearn(); }
+    renderModels(); renderSensors(); refresh();
+    logLine("i", "Removed the practice sensor type" + (gone.length > 1 ? "s " : " ") + gone.join(", ") + (n > profile.sensors.length ? " and the practice sensors in the table" : "") + ".");
+  }
   importModels(libRead());
 
   function fieldsText(m) { return m.fields.map(function (f) { return f.pad ? "pad" + f.bytes : f.name + ":" + (f.signed ? "i" : "u") + (8 * f.bytes) + (f.div > 1 ? "/" + f.div : ""); }).join(" "); }
@@ -105,7 +119,7 @@
     keys.forEach(function (k) {
       var m = CATALOG[k], tr = el("tr");
       tr.appendChild(el("td", { "class": "mono" }, k));
-      var how = m.learned ? (m.learnedFrom && /by hand/.test(m.learnedFrom.serial) ? "by hand" : "learned") + (m.learnedFrom ? " " + m.learnedFrom.date : "") + (m.edited ? ", edited " + m.edited : "") + (m.forced ? ", FORCE-SAVED" : "") : "built-in";
+      var how = m.learned ? (m.learnedFrom && /by hand/.test(m.learnedFrom.serial) ? "by hand" : "learned") + (m.learnedFrom ? " " + m.learnedFrom.date : "") + (m.edited ? ", edited " + m.edited : "") + (m.forced ? ", FORCE-SAVED" : "") + (m.practice ? ", practice only, not kept" : "") : "built-in";
       tr.appendChild(el("td", null, m.label + " (" + how + ")"));
       tr.appendChild(el("td", { "class": "mono" }, m.dataconv));
       tr.appendChild(el("td", { "class": "mono" }, fieldsText(m)));
@@ -132,7 +146,7 @@
   // Save writes every model in this browser to one file. Import takes that file or any setup file (only its models
   // are added; the sensor table is left alone). A model with the same key but different contents asks first.
   $("exportModelsBtn").addEventListener("click", function () {
-    var keys = Object.keys(CATALOG).filter(function (k) { return CATALOG[k].learned; });
+    var keys = Object.keys(CATALOG).filter(function (k) { return CATALOG[k].learned && !CATALOG[k].practice; });
     if (!keys.length) { msg("scanMsg", "warn", "No sensor models to save yet."); return; }
     var d = new Date(), day = d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2);
     download("sdi12-sensor-models-" + day + ".json", JSON.stringify({ kind: "sdi12-sensor-models", saved: day, models: exportModels(keys) }, null, 2), "application/json");
@@ -140,15 +154,16 @@
     logLine("i", "Saved sensor models: " + keys.join(", ") + ".");
   });
   $("importModelsBtn").addEventListener("click", function () { $("importModelsFile").click(); });
+  function brokenModels(all) { return Object.keys(all).filter(function (k) { return badModel(k, all[k]); }).map(function (k) { return k + " (" + badModel(k, all[k]) + ")"; }); }
   function importModelsFrom(j, name) {
     var all = Object.assign(Array.isArray(j.sensors) ? legacyModels(j) : {}, j.models || {});
-    var keys = Object.keys(all).filter(function (k) { return all[k] && Array.isArray(all[k].fields); });
-    if (!keys.length) { throw new Error("there are no sensor models in it"); }
+    if (!Object.keys(all).length) { throw new Error("there are no sensor models in it"); }
+    var broken = brokenModels(all), keys = Object.keys(all).filter(function (k) { return !badModel(k, all[k]); });
+    if (!keys.length) { throw new Error("no usable sensor models: " + broken.join("; ")); }
     var mine = exportModels(Object.keys(CATALOG)), same = [], clash = [], fresh = [];
     keys.forEach(function (k) {
       if (!mine[k]) { fresh.push(k); return; }
-      var a = mine[k], b = all[k];
-      (JSON.stringify([a.prefix || k, a.fields]) === JSON.stringify([b.prefix || k, b.fields]) ? same : clash).push(k);
+      (sameModel(k, mine[k], all[k]) ? same : clash).push(k);
     });
     if (clash.length && !window.confirm("This browser already has a different " + clash.join(", ") + ".\n\nReplace " + (clash.length === 1 ? "it" : "them") + " with the one" + (clash.length === 1 ? "" : "s") + " in " + name + "? Sensors in the table that use " + (clash.length === 1 ? "it" : "them") + " will then send and decode differently.")) { clash = []; }
     var got = importModels(fresh.concat(clash).reduce(function (o, k) { o[k] = all[k]; return o; }, {}));
@@ -158,7 +173,8 @@
     if (same.length) { parts.push("Already here: " + same.join(", ") + "."); }
     var skipped = keys.filter(function (k) { return got.indexOf(k) < 0 && same.indexOf(k) < 0; });
     if (skipped.length) { parts.push("Kept your own " + skipped.join(", ") + "."); }
-    msg("scanMsg", got.length ? "ok" : "warn", "Imported sensor models from " + name + ". " + parts.join(" "));
+    if (broken.length) { parts.push("Not usable: " + broken.join("; ") + "."); }
+    msg("scanMsg", got.length && !broken.length ? "ok" : "warn", "Imported sensor models from " + name + ". " + parts.join(" "));
     logLine("i", "Imported sensor models from " + name + ": " + (got.join(", ") || "none new") + ".");
   }
   $("importModelsFile").addEventListener("change", function () {
@@ -174,7 +190,7 @@
   // ---- Model editor: learn from a reading, edit a saved model, or make one by hand ----
   var draft = null, learnNotes = [];
   function openLearn(det) {
-    var d = proposeModel(det);
+    var d = proposeModel(det); d.practice = transport instanceof FakeNode;
     if (CATALOG[d.key] && !CATALOG[d.key].learned) { d.key = d.key + "_2"; }
     openEditor(d, "Learn new model");
     msg("scanMsg", "warn", d.label + " is not a known model. Name its fields in the model editor and save.");
@@ -384,7 +400,7 @@
     var free = freeAddresses();
     if (!free.length) { msg("scanMsg", "bad", "All addresses 1-" + maxAddress() + " are in the table."); return; }
     var k = Object.keys(CATALOG)[0], m = CATALOG[k];
-    if (!m) { msg("scanMsg", "bad", "No sensor types yet. Learn one from a sensor (Scan bus, then Learn) or make one with New model (by hand) under Sensor models first."); return; }
+    if (!m) { msg("scanMsg", "bad", "No sensor types yet. Learn one from a sensor (Scan bus, then Learn) or make one with " + $("newModel").textContent + " first."); return; }
     profile.sensors.push({ address: free[0], model: k, mode: "concurrent", ttt: m.ttt, values: m.returns.length, manual: true });
     renderSensors(); refresh();
     logLine("i", "Added a sensor by hand at address " + free[0] + " (" + m.label + "). Pick the model, address and read mode in the table.");
@@ -476,7 +492,16 @@
              models: exportModels(profile.sensors.map(function (s) { return s.model; })) };
   }
   function applyConfig(c, label) {
-    var got = importModels(Object.assign(legacyModels(c), c.models || {}));
+    // A type this browser already has with other contents is only replaced after asking, as in Import (2026-12-22).
+    var all = Object.assign(legacyModels(c), c.models || {}), broken = brokenModels(all), mine = exportModels(Object.keys(CATALOG));
+    if (broken.length) { throw new Error("unusable sensor models: " + broken.join("; ")); }
+    if (transport instanceof BleTransport && Object.keys(all).some(function (k) { return all[k].practice; })) { throw new Error("it was saved in practice mode, with pretend sensors"); }
+    var clash = Object.keys(all).filter(function (k) { return mine[k] && !sameModel(k, mine[k], all[k]); });
+    if (clash.length && !window.confirm("This browser already has a different " + clash.join(", ") + ".\n\nOK: replace it with the one in the file.\nCancel: keep yours. The setup then uses your version, so it may send and decode differently from the file.")) {
+      clash.forEach(function (k) { delete all[k]; });
+      label += " Kept your own " + clash.join(", ") + ".";
+    }
+    var got = importModels(all);
     if (got.length) { libSave(got); renderModels(); }
     var unknown = (c.sensors || []).filter(function (s) { return !CATALOG[s.model]; }).map(function (s) { return s.model; });
     if (unknown.length) { throw new Error("unknown sensor models " + unknown.join(", ") + " (not included)"); }
@@ -513,13 +538,21 @@
 
   // ---- Connection ----
   // A Bluetooth drop: fail what is in flight, keep the device so it can be reconnected without the Bluetooth list.
-  var lastBle = null;
+  var lastBle = null, lastBleName = "";
   function bleDropped() {
     if (client) { client.markClosed(); }
     if (transport instanceof BleTransport) { lastBle = transport; }
     client = null; transport = null; setStatus("Disconnected."); updateButtons();
     clearDiff();
     if (window.__sdi12.onDisconnect) { window.__sdi12.onDisconnect(); }
+  }
+  // Connecting failed part-way: close the Bluetooth link too. Left open, the node would not advertise and would be
+  // missing from the list next time.
+  function giveUpLink() {
+    var t = transport;
+    if (client) { client.markClosed(); }
+    client = null; transport = null;
+    if (t instanceof BleTransport) { t.onDisconnect = null; t.disconnect().catch(function () { /* already closed */ }); }
   }
   // Reconnect to the node chosen before (its button turns Bluetooth back on), then PIN and firmware as on Connect.
   // Same result shape as connect(). Throws only when there is no earlier node to reconnect to.
@@ -528,6 +561,7 @@
     var result = { ok: false, error: null, pin: null, fw: null };
     // Already connected (e.g. Reconnect pressed on a banner left over from an earlier drop): nothing to do.
     if (client && transport && transport.device && transport.device.gatt.connected) { result.ok = true; return result; }
+    var wasBusy = busy;   // a guided step or a restart may hold the busy flag: leave it as it was
     busy = true; updateButtons();
     try {
       await lastBle.reconnect();
@@ -537,19 +571,20 @@
       if ($("pin").value) { var u = await unlockAndRead(); result.pin = u.pin; result.fw = u.fw; }
       result.ok = !!client;
     } catch (e) {
-      client = null; transport = null; setStatus("Not connected.");
+      giveUpLink(); setStatus("Not connected.");
       logLine("i", "Reconnect failed: " + e.message);
       result.error = e.message;
-    } finally { busy = false; updateButtons(); }
+    } finally { busy = wasBusy; updateButtons(); }
     return result;
   }
   // Returns { ok, error, pin: true|false|null (accepted / rejected / not sent), fw: readFirmware result } for the guided page.
   async function connect() {
     msg("fwMsg", "", ""); msg("scanMsg", "", ""); clearDiff();
     var ble = $("connBle").checked, result = { ok: false, error: null, pin: null, fw: null };
-    busy = true; updateButtons();
+    busy = true; updateButtons(); fwVersion = "";
     try {
       if (ble) {
+        dropPractice();
         transport = new BleTransport(opts);
         transport.onDisconnect = bleDropped;
       } else { transport = new FakeNode({ requirePin: $("fakePin").checked, newSensorAt0: $("fakeNew").checked }); }
@@ -557,7 +592,14 @@
       busKnown = {}; scanRes = []; renderScanBox();
       await transport.connect();
       if (ble) { lastBle = transport; }   // Reconnect goes to this node (never to a node chosen earlier)
-      if (ble && transport.device && transport.device.name && !$("nodeId").value.trim()) { $("nodeId").value = transport.device.name; }
+      // The DevEUI is the Bluetooth name. Another node than last time: its ID replaces the old one, which would
+      // otherwise end up on the new node's paperwork. The same node keeps an ID typed by hand.
+      var devName = ble && transport.device && transport.device.name;
+      if (devName) {
+        var idBox = $("nodeId");
+        if (!idBox.value.trim() || (lastBleName && lastBleName !== devName)) { idBox.value = devName; }
+        lastBleName = devName;
+      }
       var base = ble ? "Connected (BLE)." : "Connected (fake node).";
       logLine("i", base); setStatus(base); fwText = "";
       if (!$("pin").value) {
@@ -566,7 +608,7 @@
       } else { var u = await unlockAndRead(); result.pin = u.pin; result.fw = u.fw; }
       result.ok = !!client;
     } catch (e) {
-      client = null; transport = null; setStatus("Not connected.");
+      giveUpLink(); setStatus("Not connected.");
       msg("fwMsg", "bad", "Connect failed: " + e.message);
       result.error = e.message;
     } finally { busy = false; updateButtons(); }
@@ -628,6 +670,7 @@
   async function restartOnce(cmd) {
     logLine("i", "The node restarts after " + cmd + " and its Bluetooth link drops for a moment. The app reconnects by itself.");
     try { await client.command(cmd, 3000); } catch (e) { /* expected: the node restarts without an OK */ }
+    if (client) { client.forgetLate(); }   // no late answer is coming after a restart
     if (transport instanceof FakeNode) {   // the built-in fake node has no link to drop: just unlock again
       await sleep(300); await unlockAndRead(); logLine("i", "Node restarted."); return { ok: !!client };
     }
@@ -637,7 +680,7 @@
     var r = null;
     for (var i = 0; i < 15 && !(r && r.ok); i++) {
       if (i > 0) { await sleep(window.__testRetryMs || 3000); }
-      r = await reconnectSame(); busy = true; updateButtons();   // reconnectSame clears busy; the caller still holds it
+      r = await reconnectSame();
     }
     if (r && r.ok) { logLine("i", "Node restarted and reconnected."); return r; }
     logLine("!", "Couldn't reconnect after the restart. Press the node's button for 1–3 s, then Connect.");
@@ -718,7 +761,7 @@
         var det = await probeAddress(client, r.address, o.sensorTimeoutMs, o.idTimeoutMs, r.id);
         Object.keys(det).forEach(function (k) { r[k] = det[k]; }); r.quick = false;
         renderScanBox();
-        if (det.mode && det.data) { openLearn(det); } else { msg("scanMsg", "bad", "Neither C! nor M! returned data, so it cannot be learned from a reading. Use New model (by hand) instead."); }
+        if (det.mode && det.data) { openLearn(det); } else { msg("scanMsg", "bad", "Neither C! nor M! returned data, so it cannot be learned from a reading. Use " + $("newModel").textContent + " instead."); }
       } catch (e) { msg("scanMsg", "bad", e.message); }
       finally { setStatus(connStatus()); busy = false; updateButtons(); }
     })();
@@ -814,7 +857,7 @@
           }
           scanRes = scanRes.filter(function (r) { return r.address !== to && r.address !== 0; }).concat([row]).sort(function (a, b) { return a.address - b.address; });
           renderScanBox();
-          text += " Model " + res.id.model + " is not in the catalog: it is listed above. Press Learn (or New model by hand) to use it, or wire the next sensor.";
+          text += " Model " + res.id.model + " is not in the catalog: it is listed above. Press Learn (or " + $("newModel").textContent + ") to use it, or wire the next sensor.";
         }
         else if (q || (cat.verified && !$("testRead").checked)) {
           entry = { address: to, model: key, mode: "concurrent", serial: res.id.serial, ttt: cat.ttt, values: cat.returns.length };
@@ -938,7 +981,7 @@
   function sendConsole() {
     var cmd = $("consoleInput").value.trim();
     if (!cmd || busy || !client) { return; }
-    hist.push(cmd); hpos = hist.length; $("consoleInput").value = "";
+    if (!looksLikePin(cmd) && cmd !== $("pin").value) { hist.push(cmd); } hpos = hist.length; $("consoleInput").value = "";
     var t = parseFloat($("consoleTimeout").value), o = opts();
     var ms = t > 0 ? t * 1000 : (/!/.test(cmd) ? o.sensorTimeoutMs : o.timeoutMs);
     busy = true; updateButtons(); applyOpts();
@@ -1018,6 +1061,7 @@
   $("cmdSaveCustom").addEventListener("click", function () {
     var c = $("consoleInput").value.trim();
     if (!c) { logLine("!", "Type a command in the box first, then save it as a button."); return; }
+    if (looksLikePin(c) || c === $("pin").value) { logLine("!", "That looks like a PIN, so it is not saved."); return; }
     var l = customRead(); if (l.indexOf(c) < 0) { l.push(c); }
     try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(l)); } catch (e) { /* ignore */ }
     renderCustom(); logLine("i", "Saved command button: " + c + " (right-click it to remove).");
@@ -1040,6 +1084,6 @@
     setProfile: function (p) { profile = p; $("tdcMin").value = p.tdcMinutes; $("warmup").value = p.warmupMs; renderSensors(); refresh(); return gen; },
     refresh: function () { renderSensors(); refresh(); return gen; },
     applyConfig: function (c, label) { applyConfig(c, label); return gen; },
-    saveModels: function (keys) { libSave(keys); renderModels(); }
+    dropPractice: dropPractice, saveModels: function (keys) { libSave(keys); renderModels(); }
   };
 })();

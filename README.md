@@ -4,7 +4,7 @@ A web page that sets up a **Dragino SDI-12-LB/LS** LoRaWAN node and its SDI-12 s
 
 **Live version:** https://0xe16.github.io/sdi-12-automation/ (Chrome or Edge on desktop or Android; it keeps working offline after one visit).
 
-To look around without hardware, open the page and choose **Practice without hardware**: a simulated node answers like the real one.
+To look around without hardware, open the page and choose **Practice without hardware**: a simulated node answers like the real one. Sensor types you name in practice are forgotten when you use a real node.
 
 ## What it does
 
@@ -21,10 +21,10 @@ A saved setup file can also set up a node automatically, and **Check a node** co
 ## What it assumes
 
 - **Node:** Dragino SDI-12-LB or -LS, firmware v1.3.0 or later (tested on US915 v1.3.2).
-- **Network:** US915, sub-band 2 (`LAB_SUBBAND` in `code/src/core.js`), data rate DR3, The Things Stack. Other regions and network servers aren't supported yet.
-- **Decoder:** the lab's own Things Stack payload formatter (`code/src/formatter-master.js`). Each node gets a copy with its sensors filled in.
+- **Network:** US915, sub-band 2 (`LAB_SUBBAND` in `code/src/core.js`), data rate DR3, The Things Stack. Other regions and network servers aren't supported yet. Send asks before it changes a node that is on another sub-band.
+- **Decoder:** the lab's own Things Stack payload formatter (`code/src/formatter-master.js`). Each node gets a copy with its sensors filled in. If a payload is shorter than the decoder expects, it returns the battery and a warning but no sensor values, so readings are never stored under the wrong sensor.
 - **Browser:** Chrome or Edge with Web Bluetooth. iPhone and iPad (Safari) can't use Web Bluetooth.
-- **Sensor types:** the app starts with none. They're learned from a reading, made by hand, or imported from a file another lab saved with **Save sensor models**.
+- **Sensor types:** the app starts with none. They're learned from a reading, made by hand, or imported from a file another lab saved with **Save sensor models**. The app asks before a file replaces a type you already have with a different one.
 
 ## Repository map
 
@@ -55,7 +55,9 @@ Each of these was learned on the bench. Changing the code must not break them.
 - `AT+CFGDEV` powers the sensor per command, so test with `AT+CFGDEV=1C!,3,1` (start, wait and read in one command), not a separate `C!` and `D0!`.
 - `AT+PLDTA=n` counts storage slots, not records: use n ≥ 10.
 - Firmware v1.3.0 or later is needed for `DATACONV` and `sendD0=2` (older firmware gets a warning, never a block).
-- `ATZ` and `AT+FDR` restart the node and close the Bluetooth link; the app expects that and reconnects. `AT+FDR` keeps the LoRaWAN keys and the 15 command slots but resets the sub-band to 0, so the node can't join until `AT+CHE=2` and `ATZ` (the app does this).
+- `ATZ` and `AT+FDR` restart the node and close the Bluetooth link; the app expects that and reconnects. `AT+FDR` keeps the LoRaWAN keys and the 15 command slots but resets the sub-band to 0, so the node can't join until `AT+CHE=2` and `ATZ` (the app does this after its Factory reset command, and offers it on the Send step).
+- A reply can come up to about 10 s late. After a command times out, the app waits for that late reply before it sends the next one, because most replies don't say which command they answer.
+- `AT+TDC` is in milliseconds; the app allows 1 to 35791 minutes, which fits a signed 32-bit number.
 
 ## Features that must stay
 

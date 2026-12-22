@@ -121,8 +121,9 @@ function parseSensorData(dataBytes) {
     var actualMode = PAYLOAD_MODE;
     if (PAYLOAD_MODE === "MULTIPLEXED") {
         if (dataBytes.length < expectedMultiplexedLength) {
-            actualMode = "INDIVIDUAL";
-            warnings.push("Config mismatch: Payload too short for MULTIPLEXED mode. Interpreting as INDIVIDUAL mode.");
+            // Don't guess which sensor the bytes belong to: wrong values would be stored under a sensor's name.
+            warnings.push("Config mismatch: Payload is " + dataBytes.length + " bytes, expected " + expectedMultiplexedLength + ". No sensor values decoded.");
+            return { data: sensorData, warnings: warnings };
         } else if (dataBytes.length > expectedMultiplexedLength) {
             warnings.push("Config mismatch: Payload longer than expected for MULTIPLEXED mode. Possible misconfiguration or extra sensors.");
         }

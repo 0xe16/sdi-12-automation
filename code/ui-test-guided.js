@@ -1009,6 +1009,234 @@ var BLE_MOCK_SRC = src.slice(src.indexOf("var BLE_MOCK = ") + "var BLE_MOCK = ".
     assert.ok(r.cardRight <= r.consoleLeft + 1, "the step card is not covered");
   });
 
+  // ---- Fixes of 2026-12-22 ----
+  var SEED_MODELS = JSON.parse(require("./test-seed.js"));
+  function setupFile(o) {
+    var p = path.join(require("os").tmpdir(), "sdi12-fix-test.json");
+    fs.writeFileSync(p, JSON.stringify(Object.assign({ tdcMinutes: 20, warmupMs: 5000, nodeName: "N1", models: SEED_MODELS }, o))); return p;
+  }
+  function solyx(addrs) { return addrs.map(function (a) { return { address: a, model: "solyx14", mode: "concurrent", ttt: 1, values: 3 }; }); }
+  // Answer the next questions of the page with Cancel, and keep what was asked.
+  function cancelAll() { return page.evaluate(function () { window.__asked = []; window.confirm = function (m) { window.__asked.push(m); return false; }; }); }
+  async function connectReal(startBtn) {
+    await page.click(startBtn || "#gStartSetup");
+    await onStep("connect");
+    await page.fill("#gPin", "123456");
+    await page.click("#gConnect");
+    await onStep("check");
+    await until(function () { return document.getElementById("gCheckBtns").children.length > 0; }, null, 90000);
+  }
+
+  await check("fix: the node ID follows the connected node, and the same node keeps an ID typed by hand", async function () {
+    await fresh({ ble: true });
+    await page.evaluate(function () { window.__bleOpts = { name: "NODE-ONE" }; });
+    await connectReal();
+    assert.strictEqual(await page.inputValue("#nodeId"), "NODE-ONE");
+    await page.evaluate(function () { document.getElementById("nodeId").value = "TYPED"; });
+    await page.click("[data-step=check] [data-back]");
+    await page.click("#gConnect"); await onStep("check");
+    await until(function () { return document.getElementById("gCheckBtns").children.length > 0; }, null, 90000);
+    assert.strictEqual(await page.inputValue("#nodeId"), "TYPED", "same node");
+    await page.click("[data-step=check] [data-back]");
+    await page.evaluate(function () { window.__bleOpts = { name: "NODE-TWO" }; });
+    await page.click("#gConnect"); await onStep("check");
+    await until(function () { return document.getElementById("gCheckBtns").children.length > 0; }, null, 90000);
+    assert.strictEqual(await page.inputValue("#nodeId"), "NODE-TWO");
+    assert.strictEqual(await page.inputValue("#gNodeId"), "NODE-TWO");
+  });
+
+  await check("fix: skipping the test reading in the automatic setup doesn't say it looks right", async function () {
+    await autoStart(autoFile());
+    await page.click("#gConnect");
+    await onStep("test", 120000);
+    await page.click("#gTestSkip");
+    await onStep("paperwork");
+    var bar = await txt("#gAutoBar");
+    assert.ok(/test reading was skipped/.test(bar) && !/Done|looks right/.test(bar), bar);
+  });
+
+  await check("fix: a payload over 55 bytes passes the test reading although the node stores only the first 55", async function () {
+    await fresh();
+    await page.click("#gStartPractice"); await page.click("#gConnect"); await onStep("check");
+    await until(function () { return document.getElementById("gCheckBtns").children.length > 0; }, null, 90000);
+    await page.evaluate(function () { var n = window.__sdi12.transport; for (var a = 1; a <= 7; a++) { n.sensors[a] = { id: a + "14METER   SLYX14100SX" + a, c: { ttt: 1, n: 4 }, m: { ttt: 1, n: 3 }, data: "+1.19+20.5+16" }; } });
+    await page.click("#gCheckAgain"); await page.waitForTimeout(200);
+    await until(function () { return document.getElementById("gCheckBtns").children.length > 0; }, null, 90000);
+    await page.click("#gCheckBtns button:has-text('Keep these')"); await onStep("sensors");
+    await page.click("#gSensorsDone"); await page.fill("#gNodeName", "x"); await page.click("#gReviewNext");
+    await textMatches("#gSendSummary", "will change|already", 60000);
+    await page.click("#gSendGo"); await textMatches("#gSendResult", "saved and checked", 90000);
+    await page.click("#gSendBtns button"); await onStep("test");
+    await page.click("#gTestPressed"); await textMatches("#gTestResult", "55 bytes|55 of", 30000);
+    assert.ok(/looks right: 55 bytes/.test(await txt("#gTestResult")), await txt("#gTestResult"));
+    var t = await txt("#gTestResult");
+    assert.ok(/keeps only the first 55 of 59 bytes/.test(t) && !/no reading/.test(t), t);
+  });
+
+  await check("fix: a saved setup that expects another type than the one on the wire says so", async function () {
+    await fresh();
+    await page.setInputFiles("#gLoad", setupFile({ sensors: solyx([1, 2, 3, 5]) }));
+    await page.click("#gStartPractice"); await page.click("#gConnect"); await onStep("check");
+    await textMatches("#gCheckResult", "Sensor 5 is a METER TER12; the saved setup has a METER Solyx 14", 90000);
+  });
+
+  await check("fix: a setup file with a different version of a known type asks first; Cancel keeps yours, a broken type is refused", async function () {
+    await fresh();
+    await cancelAll();
+    var m = JSON.parse(JSON.stringify(SEED_MODELS)); m.solyx14.fields[0].name = "other_name";
+    await page.setInputFiles("#loadProfile", setupFile({ models: m, sensors: solyx([1]) }));
+    await until(function () { return window.__asked.length === 1; });
+    var has = function () { return page.evaluate(function () { return JSON.parse(localStorage.getItem("sdi12.models")).solyx14.fields[0].name + "/" + CATALOG.solyx14.fields[0].name; }); };
+    assert.ok(!/other_name/.test(await has()), "kept");
+    assert.strictEqual(await page.evaluate(function () { return window.__sdi12.profile.sensors.length; }), 1, "the setup itself is loaded");
+    await page.setInputFiles("#loadProfile", setupFile({ sensors: solyx([1, 2]) }));
+    await until(function () { return window.__sdi12.profile.sensors.length === 2; });
+    assert.strictEqual(await page.evaluate(function () { return window.__asked.length; }), 1, "the same type doesn't ask");
+    await page.evaluate(function () { window.confirm = function () { return true; }; });
+    await page.setInputFiles("#loadProfile", setupFile({ models: m, sensors: solyx([1]) }));
+    await until(function () { return CATALOG.solyx14.fields[0].name === "other_name"; });
+    m.solyx14.fields[0].bytes = "2";
+    await page.setInputFiles("#gLoad", setupFile({ models: m, sensors: solyx([1]) }));
+    await page.click("#gStartPractice");
+    await textMatches("#gAlert", "1-4 bytes");
+  });
+
+  await check("fix: a guided action waits for what is still running in Advanced (no two jobs at once)", async function () {
+    await practiceStart();
+    await page.click("#tabAdvanced"); await page.click("#btnScan"); await page.click("#tabGuided");
+    await page.evaluate(function () { document.getElementById("gFind").disabled = false; document.getElementById("gFind").click(); });
+    await textMatches("#gAlert", "Waiting for what you started in the Advanced tab");
+    await textMatches("#gFindMsg", "It is now sensor", 90000);
+    var sent = (await txt("#gLog")).split("\n").filter(function (l) { return / > AT\+CFGDEV=/.test(l); });
+    var move = sent.findIndex(function (l) { return /=0A/.test(l); }), find = sent.map(function (l) { return /=0I!/.test(l); }).lastIndexOf(true, move);
+    assert.ok(move > 0 && find >= 0 && sent.slice(move + 1).length <= 3, "nothing from the scan after the number change: " + sent.slice(find).join(" ; "));
+  });
+  async function practiceStart() {
+    await fresh();
+    await page.click("#gStartPractice"); await page.click("#gConnect"); await onStep("check");
+    await until(function () { return document.getElementById("gCheckBtns").children.length > 0; }, null, 90000);
+    await page.click("#gCheckBtns button:has-text('Keep these')"); await onStep("sensors");
+  }
+
+  await check("fix: Check a node with unknown types leads to naming them, not to a dead end", async function () {
+    await fresh({ clean: true, ble: true });
+    await connectReal("#gStartCheck");
+    await page.click("#gCheckBtns button:has-text('Continue')");
+    await onStep("sensors");
+    await textMatches("#gAlert", "Name the sensor values first");
+    await page.locator("#gUnknownList button").first().click();
+    for (var i = 0; i < 3; i++) { await page.fill("#gLearnRows tr:nth-child(" + (i + 1) + ") input", ["a", "b", "c"][i]); }
+    await page.click("#gLearnSave");
+    await page.click("#gSensorsDone"); await onStep("review");
+    assert.ok(await page.isEnabled("#gReviewNext"));
+    assert.ok(/Sensor 5 \(METER TER12\) is connected but not in this setup/.test(await txt("#gReviewWarn")), "Review names the sensor left out");
+    assert.ok(await page.evaluate(function () { return !!localStorage.getItem("sdi12.models"); }), "a type learned on a real node is kept");
+    await page.click("[data-step=review] [data-back]"); await onStep("sensors");
+  });
+
+  await check("fix: the PIN and the open naming panel don't carry over to the next node, nor between practice and a real node", async function () {
+    await practiceStart();
+    await page.locator("#gUnknownList button").first().click();
+    assert.ok(await page.isVisible("#gLearn"));
+    await page.evaluate(function () { document.getElementById("gAnother").click(); });
+    await onStep("start");
+    assert.strictEqual(await page.inputValue("#gPin"), ""); assert.strictEqual(await page.inputValue("#pin"), "");
+    await page.click("#gStartPractice");
+    assert.strictEqual(await page.inputValue("#gPin"), "123456");
+    await page.click("[data-step=connect] [data-back]"); await page.click("#gStartSetup");
+    assert.strictEqual(await page.inputValue("#gPin"), "", "no practice PIN for a real node");
+    await page.fill("#gPin", "ABCDEF");
+    await page.click("[data-step=connect] [data-back]"); await page.click("#gStartPractice");
+    assert.strictEqual(await page.inputValue("#gPin"), "123456");
+    await page.click("#gConnect"); await onStep("check");
+    await until(function () { return document.getElementById("gCheckBtns").children.length > 0; }, null, 90000);
+    await page.click("#gCheckBtns button:has-text('Start fresh')"); await onStep("sensors");
+    assert.ok(await page.isHidden("#gLearn"));
+  });
+
+  await check("fix: a PIN typed in the console is masked, not in the history, and not saved as a command", async function () {
+    await fresh();
+    await page.click("#tabAdvanced"); await page.check("#connFake"); await page.check("#fakePin"); await page.fill("#pin", "123456"); await page.click("#connect");
+    await textMatches("#log", "Connected \\(");
+    await page.fill("#consoleInput", "654321"); await page.click("#consoleSend");
+    await textMatches("#log", "Incorrect|ERROR");
+    await until(function () { return !window.__sdi12.busy; });
+    assert.ok(!/654321/.test(await txt("#log")) && !/123456/.test(await txt("#log")));
+    await page.focus("#consoleInput"); await page.keyboard.press("ArrowUp");
+    assert.ok(!/654321/.test(await page.inputValue("#consoleInput")));
+    await page.fill("#consoleInput", "654321"); await page.click("#cmdSaveCustom");
+    assert.ok(!/654321/.test(await page.evaluate(function () { return localStorage.getItem("sdi12.customCmds") || ""; })));
+  });
+
+  await check("fix: a connection that fails part-way closes the Bluetooth link", async function () {
+    await fresh({ ble: true });
+    await page.evaluate(function () { window.__bleOpts = { node: { requirePin: true }, muteOn: "999999" }; });
+    await page.click("#gStartSetup"); await page.fill("#gPin", "999999"); await page.click("#gConnect");
+    await until(function () { return window.__ble.device && !document.getElementById("gAlert").hidden && document.getElementById("gAlert").textContent; }, null, 60000);
+    assert.strictEqual(await page.evaluate(function () { return window.__ble.device.gatt.connected; }), false);
+    await page.fill("#gPin", "123456"); await page.click("#gConnect"); await onStep("check", 60000);   // and it can be tried again
+  });
+
+  await check("fix: the Files jump link scrolls to the files", async function () {
+    await fresh({ width: 390, height: 844 });
+    await page.click("#tabAdvanced");
+    await page.click(".adv-jump a:has-text('Files')"); await page.waitForTimeout(200);
+    var top = await page.evaluate(function () { return document.getElementById("loadProfileBtn").getBoundingClientRect().top; });
+    assert.ok(top > -2 && top < 844, "on screen: " + top);
+  });
+
+  await check("fix: Check a node keeps the node's exact interval", async function () {
+    await fresh({ ble: true });
+    await page.click("#gStartCheck"); await page.fill("#gPin", "123456");
+    await page.evaluate(function () { var w = FakeNode.prototype.write; FakeNode.prototype.write = function (t) { if (!this.__t) { this.__t = 1; this.state.TDC = "100000"; } return w.call(this, t); }; });
+    await page.click("#gConnect"); await onStep("check");
+    await until(function () { return document.getElementById("gCheckBtns").children.length > 0; }, null, 90000);
+    await page.click("#gCheckBtns button:has-text('Continue')");
+    assert.ok((await page.evaluate(function () { return window.__sdi12.gen.commands; })).indexOf("AT+TDC=100000") >= 0);
+  });
+
+  await check("fix: the log stays fast when it is long", async function () {
+    await fresh();
+    var ms = await page.evaluate(function () { var B = window.__sdi12; for (var i = 0; i < 10000; i++) { B.log("<", "x".repeat(60)); } var t = performance.now(); for (i = 0; i < 500; i++) { B.log("<", "x".repeat(60)); } return performance.now() - t; });
+    assert.ok(ms < 150, "500 lines took " + Math.round(ms) + " ms");
+  });
+
+  await check("practice types are not kept: not in the browser, dropped for a real node, and a practice file is refused there", async function () {
+    await fresh({ clean: true, ble: true });
+    await page.click("#gStartPractice"); await page.click("#gConnect"); await onStep("check");
+    await until(function () { return document.getElementById("gCheckBtns").children.length > 0; }, null, 90000);
+    await page.click("#gCheckBtns button:has-text('Keep these')"); await onStep("sensors");
+    await page.locator("#gUnknownList button").first().click();
+    for (var i = 0; i < 3; i++) { await page.fill("#gLearnRows tr:nth-child(" + (i + 1) + ") input", ["a", "b", "c"][i]); }
+    await page.click("#gLearnSave");
+    await textMatches("#gFindMsg", "for practice only");
+    assert.ok(!/fields/.test(await page.evaluate(function () { return localStorage.getItem("sdi12.models") || ""; })));
+    await page.evaluate(function () { document.getElementById("nodeName").value = "P"; });
+    var wait = page.waitForEvent("download"); await page.evaluate(function () { document.getElementById("saveProfile").click(); });
+    var f = { text: fs.readFileSync(await (await wait).path(), "utf8") }, p = path.join(require("os").tmpdir(), "sdi12-practice-test.json"); fs.writeFileSync(p, f.text);
+    await page.evaluate(function () { document.getElementById("gAnother").click(); }); await onStep("start");
+    await page.setInputFiles("#gLoad", p);
+    await page.click("#gStartSetup");
+    await textMatches("#gAlert", "saved in practice mode");
+    assert.strictEqual(await page.evaluate(function () { return Object.keys(CATALOG).length; }), 1, "still there for practice");
+    await page.evaluate(function () { document.getElementById("gStartFileClear").click(); });
+    await connectReal();
+    assert.strictEqual(await page.evaluate(function () { return Object.keys(CATALOG).length; }), 0, "gone for a real node");
+  });
+
+  await check("sub-band: Send asks before changing it; Cancel keeps it and still sends the setup", async function () {
+    await bleToSensors({ node: { che: "1" } });
+    await page.evaluate(function () { window.__ble.node.joined = true; });   // on another lab's network
+    await cancelAll();
+    await page.click("#gSensorsDone"); await page.fill("#gNodeName", "Other-lab"); await page.click("#gReviewNext");
+    await textMatches("#gSendSummary", "sub-band\\) is 1, but our network uses 2.*asks whether to change it", 60000);
+    assert.ok(!/can't join/.test(await txt("#gSendSummary")));
+    await page.click("#gSendGo");
+    await textMatches("#gSendResult", "All 51 settings saved and checked", 90000);
+    assert.ok(/from 1 to 2/.test(await page.evaluate(function () { return window.__asked.join(); })));
+    assert.ok(!/> AT\+CHE=2|> ATZ/.test(await txt("#gLog")), "nothing changed, no restart");
+  });
+
   if (ctx) { await ctx.close(); }
   await browser.close();
   console.log("\n" + passed + " passed" + (failed ? ", " + failed + " FAILED" : ""));
