@@ -405,11 +405,27 @@ var BLE_MOCK = function (deveui) {
     await page.click("#learnSave");
     await textMatches("#scanMsg", "Saved model TER12");
     var lib = await page.evaluate(function () { return JSON.parse(localStorage.getItem("sdi12.models")); });
-    assert.ok(lib.TER12, "saved in the browser");
+    // Decided 2026-12-22: a type learned from the practice node is not kept (a real node's is: see the next check).
+    assert.ok(!lib.TER12 && /practice only, not kept/.test(await txt("#modelRows")), "practice type not saved in the browser");
     await page.fill("#nodeName", "Parity-1");
     var f = await download("#saveProfile");
     var j = JSON.parse(f.text);
     assert.ok(j.models && j.models.TER12, "saved inside the config file");
+  });
+
+  await check("[Sensors] Learn on a real node: the type is saved in the browser", async function () {
+    await fresh({ ble: true });
+    await page.fill("#pin", "123456"); await page.click("#connect");
+    await textMatches("#log", "Connected \\(");
+    await idle();
+    await page.fill("#probeList", "5"); await page.click("#btnScan");
+    await textMatches("#scanMsg", "answered", 60000);
+    await page.click("#scanRows .learnBtn");
+    await page.fill("#learnKey", "TER12");
+    for (var i = 0; i < 3; i++) { await page.fill("#learnRows tr:nth-child(" + (i + 1) + ") input[type=text]", ["VWC_raw", "temperature_C", "EC"][i]); }
+    await page.click("#learnSave");
+    await textMatches("#scanMsg", "Saved model TER12");
+    assert.ok(await page.evaluate(function () { return JSON.parse(localStorage.getItem("sdi12.models")).TER12; }), "saved in the browser");
   });
 
   await check("[Sensors] Model editor: edit a saved one (a new key saves a new model), add/remove fields and padding, delete", async function () {

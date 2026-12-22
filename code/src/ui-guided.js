@@ -32,7 +32,7 @@
   function plain(e) {
     var m = String(e && e.message ? e.message : e);
     if (/Not connected|connection was closed|Bluetooth is disconnected|stopped acknowledging/i.test(m)) {
-      return { what: "The node stopped responding over Bluetooth.", why: "It switches Bluetooth off after about 45 seconds without activity, when its button is pressed, or when the laptop moves out of range.",
+      return { what: "The node stopped responding over Bluetooth.", why: "The link drops when the node's button is pressed, when it restarts, or when you move out of range.",
                todo: "Press the node's button for 1–3 seconds, then press Reconnect. Your progress is kept.", raw: m, reconnect: true };
     }
     // Bench 2026-12-01: both of these mean the node's Bluetooth is off (no button press yet, or it timed out).
@@ -92,8 +92,19 @@
   // resume: what to run again after a Reconnect if the link drops in the middle of this action (null = nothing).
   async function work(fn, resume) {
     if (st.gBusy) { return; }
-    st.gBusy = true; B.setBusy(true); syncButtons();
-    try { clearError(); await fn(); }
+    st.gBusy = true; syncButtons();
+    try {
+      clearError();
+      // Something started in the Advanced tab (e.g. a scan) is still running: let it finish first. Two jobs at once
+      // could change a sensor's number in the middle of a scan.
+      if (B.busy) {
+        box("gAlert", "warn", "Waiting for what you started in the Advanced tab to finish…");
+        while (B.busy) { await sleep(150); }
+        clearError();
+      }
+      B.setBusy(true); syncButtons();
+      await fn();
+    }
     catch (e) {
       var p = showError(e);
       if (p.reconnect && resume) { st.resume = resume; }
@@ -185,7 +196,7 @@
     b.addEventListener("click", function () {
       var to = BACK[st.step];
       if (to === "start") { st.auto = false; autoBar(); } else { autoStop("You went back."); }
-      if (st.mode === "check" && st.step === "review") { to = "check"; }
+      if (st.mode === "check" && st.step === "review" && !st.nameFirst) { to = "check"; }
       show(to, { back: true });
     });
   });
@@ -202,7 +213,7 @@
     // a real node connected in Advanced was still treated as the practice node, so the keep-alive never ran).
     if (dir === "i" && /^Connected \(/.test(text)) { st.practice = /fake node/.test(text); }
     if (dir === "i") { updatePill(); }
-    var g = $("gLog"); g.textContent += t + " " + dir + " " + text + "\n";
+    var g = $("gLog"); g.appendChild(document.createTextNode(t + " " + dir + " " + text + "\n"));
     if ($("gConsole").open) { g.scrollTop = g.scrollHeight; }
   };
   $("clearLog").addEventListener("click", function () { $("gLog").textContent = ""; });
@@ -327,6 +338,12 @@
   // The optional saved setup file is read when chosen and applied when one of the start choices is pressed.
   function begin(mode, practice, auto) {
     st.loaded = null; st.auto = !!auto; autoBar();
+    if (!practice) {
+      if (st.file && Object.keys(st.file.json.models || {}).some(function (k) { return (st.file.json.models[k] || {}).practice; })) {
+        box("gAlert", "bad", [el("strong", null, "That file was saved in practice mode."), "Its sensor types come from pretend sensors. Choose another file, or press Don't use it."]); return;
+      }
+      if (!(B.transport instanceof FakeNode)) { B.dropPractice(); }
+    }
     if (st.file) {
       try { B.applyConfig(st.file.json, "Loaded " + st.file.name + "."); }
       catch (e) { box("gAlert", "bad", [el("strong", null, "That file couldn't be used."), "It isn't a setup file saved by this app (" + e.message + ")."]); return; }
@@ -391,6 +408,9 @@
     $("gConnectLead").textContent = p ? "This is a pretend node with pretend sensors. Nothing real is changed." :
       "Press the button on the node for 1–3 seconds, then press Connect and choose your node from the list. Its name is the node ID on its label.";
     $("gPinHelp").textContent = p ? "The practice node's PIN is 123456." : "The 6 characters on the node's label. It is never saved.";
+    // The practice PIN is not kept for a real node, nor a real node's PIN for practice.
+    if (st.pinFor !== undefined && st.pinFor !== p) { $("gPin").value = ""; $("pin").value = ""; }
+    st.pinFor = p;
     if (p && !$("gPin").value) { $("gPin").value = "123456"; }
     $("gPrefix").value = $("namePrefix").value;
     $("gAutoNameField").hidden = !st.auto;
@@ -428,7 +448,7 @@
       if (r.error) { throw new Error(r.error); }
       if (r.pin === false) { throw new Error("The node rejected the PIN."); }
       if (!r.ok) { throw new Error("Not connected"); }
-      $("gNodeId").value = $("nodeId").value;
+      $("gNodeId").value = $("nodeId").value; st.keepBand = null;
       st.lastTraffic = Date.now();
       hideLink();   // a banner left from an earlier drop no longer applies
       return r;
@@ -459,7 +479,7 @@
     });
   }
   ENTER.check = function () {
-    st.checked0 = false; st.found = null; st.unclear = [];
+    st.checked0 = false; st.found = null; st.unclear = []; closeLearn();
     $("gCheckResult").textContent = ""; $("gCheckBtns").textContent = ""; $("gCheckNow").textContent = "";
     if (st.fwWarn) { box("gCheckResult", "warn", st.fwWarn); }
     work(async function () {
@@ -510,7 +530,8 @@
       var r = wire.filter(function (w) { return w.address === s.address; })[0];
       if (!r) { lines.push("Sensor " + s.address + " (" + modelName(s.model) + ") is in the saved setup but didn't answer."); return; }
       if (r.catalogModel && r.catalogModel !== s.model) { lines.push("Sensor " + s.address + " is a " + modelName(r.catalogModel) + "; the saved setup has a " + modelName(s.model) + "."); return; }
-      if (!r.catalogModel && CATALOG[s.model] && !CATALOG[s.model].learned) { lines.push("Sensor " + s.address + " is a " + r.id.vendor + " " + r.id.model + "; the saved setup has a " + modelName(s.model) + "."); return; }
+      // A type this browser doesn't know can't be the saved one when their model IDs differ.
+      if (!r.catalogModel && CATALOG[s.model] && CATALOG[s.model].idModel && CATALOG[s.model].idModel !== r.id.model) { lines.push("Sensor " + s.address + " is a " + r.id.vendor + " " + r.id.model + "; the saved setup has a " + modelName(s.model) + "."); return; }
       if (s.serial && r.id && r.id.serial && s.serial !== r.id.serial) { lines.push("Sensor " + s.address + " has serial " + r.id.serial + "; the saved setup has " + s.serial + "."); }
     });
     wire.forEach(function (r) {
@@ -561,7 +582,7 @@
     function useFound() {
       var p = cur(); p.sensors = usable;
       var ns = st.nodeSettings || {}, tdc = parseInt(ns.TDC, 10), vt = parseInt(ns["12VT"], 10);
-      if (tdc > 0) { p.tdcMinutes = Math.round(tdc / 600) / 100; }
+      if (tdc > 0) { p.tdcMinutes = Math.round(tdc / 0.6) / 100000; }   // fine enough that the same AT+TDC comes back
       if (vt >= 0) { p.warmupMs = vt; }
       B.setProfile(p);
     }
@@ -583,7 +604,13 @@
     }
     if (st.mode === "check") {
       var c = el("button", { "class": "g-btn" }, "Continue");
-      c.addEventListener("click", function () { if (!st.loaded) { useFound(); } show("review"); });
+      c.addEventListener("click", function () {
+        if (!st.loaded) { useFound(); }
+        st.nameFirst = !st.loaded && unnamed().length > 0;   // Back from Review then leads to naming them
+        if (cur().sensors.length) { show("review"); return; }
+        show("sensors");   // none of the types is known: name them, or there is nothing to check the settings against
+        box("gAlert", "warn", [el("strong", null, "Name the sensor values first."), "This app doesn't know " + (unnamed().length === 1 ? "this node's sensor" : "this node's sensors") + " yet. Name the values below, then press That's all my sensors. If you have this node's saved setup file, go back to the start and choose it instead: it already has the names."]);
+      });
       btns.appendChild(c);
       return;
     }
@@ -609,6 +636,11 @@
     var keep = el("button", { "class": "g-btn" }, st.found.length ? "Keep these sensors" : "Continue");
     keep.addEventListener("click", function () { useFound(); show("sensors"); });
     btns.appendChild(fresh); btns.appendChild(keep);
+  }
+
+  // Sensors that answered but whose type is unknown, so they are not in the setup yet.
+  function unnamed() {
+    return (st.unknown || []).filter(function (r) { return !cur().sensors.some(function (s) { return s.address === r.address; }); });
   }
 
   // ---- 3 Add sensors ----
@@ -729,7 +761,7 @@
   // Learn (plain): one value per number in the reading; the user names them. Divisor and size come from the reading.
   function openLearn(det) {
     st.learnDet = det;
-    var d = proposeModel(det);
+    var d = proposeModel(det); d.practice = B.transport instanceof FakeNode;
     st.learnDraft = d;
     $("gLearn").hidden = false;
     $("gLearnTitle").textContent = "Name the values of " + d.label;
@@ -806,7 +838,7 @@
     $("gLearn").hidden = true; st.learnDraft = null;
     renderSensorList(); stepButtons();
     var nums = added.length === 1 ? "sensor " + added[0] : "sensors " + added.slice(0, -1).join(", ") + " and " + added[added.length - 1];
-    box("gFindMsg", "ok", "Saved the sensor type " + d.label + (added.length ? " and added " + nums : "") + ". Sensors of this type will be recognised from now on.");
+    box("gFindMsg", "ok", "Saved the sensor type " + d.label + (added.length ? " and added " + nums : "") + ". " + (d.practice ? "It is for practice only: the app forgets it when you use a real node." : "Sensors of this type will be recognised from now on."));
   });
 
   // ---- 4 Review ----
@@ -851,7 +883,7 @@
     var errs = gen.errors.map(function (e) {
       if (/command slots/.test(e)) { return "Too many sensors are set to be read together: the node can't hold that many settings."; }
       if (/Add at least one sensor/.test(e)) { return "Add at least one sensor first (go Back)."; }
-      if (/Sampling interval/.test(e)) { return "Choose how often to take a reading (1 minute or more)."; }
+      if (/Sampling interval/.test(e)) { return "Choose how often to take a reading (1 minute or more, up to 24 days)."; }
       if (/warm-up/.test(e)) { return "Enter the sensor warm-up in seconds (0 or more): how long the sensors get power before each reading."; }
       return e;
     });
@@ -878,6 +910,9 @@
       var warns = gen.warnings.filter(function (w) { return !/55 bytes/.test(w); }).map(function (w) {   // the 55-byte note was taken off Review (2026-12-02); the Test step still says when it checks only part
         if (/not bench-verified/.test(w)) { return w.replace(/^Address (\d+): /, "Sensor $1: ").replace("is not bench-verified.", "hasn't been tested by the lab yet."); }
         return w;
+      });
+      unnamed().forEach(function (r) {
+        warns.push("Sensor " + r.address + " (" + (r.id.vendor + " " + r.id.model).trim() + ") is connected but not in this setup, so its readings won't be sent. Go Back and name its values to add it.");
       });
       box("gReviewWarn", "warn", warns.length ? warns : null);
       $("gTechId").textContent = "Setup ID " + gen.configId + " (matches the paperwork).";
@@ -925,11 +960,12 @@
   // that isn't on the network reads DR=0 whatever was sent ("1 of 51 settings didn't save", which stopped the
   // automatic setup). The Send step checks the network first, fixes the sub-band (with a restart), and waits for
   // the node to join before it checks the settings.
-  function wrongSubband() { return !!(st.net && st.net.subband !== null && st.net.subband !== undefined && st.net.subband !== LAB_SUBBAND); }
+  function wrongSubband() { return !!(st.net && st.net.subband !== null && st.net.subband !== undefined && st.net.subband !== LAB_SUBBAND && st.net.subband !== st.keepBand); }
   function netText(after) {
     if (wrongSubband()) {
-      return "The node's network setting (sub-band) is " + st.net.subband + ", but our network uses " + LAB_SUBBAND + ", so the node can't join it. This happens after a factory reset. " +
-        (st.mode === "check" ? "Send this setup to the node to fix it." : "Sending fixes it: the app sets it to " + LAB_SUBBAND + " and restarts the node first (about a minute more).");
+      return "The node's network setting (sub-band) is " + st.net.subband + ", but our network uses " + LAB_SUBBAND + ". " +
+        (st.net.joined ? "The node is on a network now, so it may belong to another lab. " : "This happens after a factory reset, and the node can't join our network until it is changed. ") +
+        "When you send, the app asks whether to change it.";
     }
     if (st.net && st.net.joined === false) {
       return after ? "The node hasn't joined the network, so its data rate reads 0. Check that a gateway is in range and that the node is registered in The Things Stack, then press Send again."
@@ -945,8 +981,17 @@
       st.net = await readNetwork(B.client);
     }
   }
+  // Another lab's network may use another sub-band, so it is only changed after asking (decided 2026-12-22).
+  function askSubband() {
+    if (!wrongSubband()) { return; }
+    if (!window.confirm("Change the node's sub-band from " + st.net.subband + " to " + LAB_SUBBAND + "?\n\nOK: the node is for the ECU Water Resources Center network, which uses " + LAB_SUBBAND + ". The node restarts (about a minute more).\nCancel: leave it at " + st.net.subband + ", e.g. for another lab's network. The setup is still sent.")) {
+      st.keepBand = st.net.subband;
+      B.log("i", "Guided: the sub-band was left at " + st.keepBand + ".");
+    }
+  }
   function doSend() {
     work(async function () {
+      st.keepBand = null; askSubband();
       if (wrongSubband()) {
         box("gSendResult", "ok", "Setting the network sub-band to " + LAB_SUBBAND + " and restarting the node…");
         await B.client.command("AT+CHE=" + LAB_SUBBAND);
@@ -1098,23 +1143,22 @@
     }, armTest);
   }
   function judgeRecord(rec) {
-    var gen = B.gen, want = gen.budget.bytes, kept = Math.min(want, STORED_RECORD_MAX);
+    var gen = B.gen, want = gen.budget.bytes;
     var parts = [], ok = true;
-    if (rec.len !== want) {
+    if (rec.len !== want && !(want > STORED_RECORD_MAX && rec.len >= STORED_RECORD_MAX && rec.len < want)) {   // a long payload is stored cut short
       ok = false;
       parts.push(el("strong", null, "The reading is " + rec.len + " bytes but should be " + want + "."));
       parts.push(rec.len > want ? "This usually means old settings are still on the node. Go Back and send the setup again." : "Some sensors may not have answered. Check their wiring and try again.");
     }
-    var bytes = rec.bytes.slice(0, kept), out = null;
-    try { out = new Function(gen.formatter + "\nreturn decodeUplink;")()({ bytes: bytes, fPort: 2 }); } catch (e) { out = { errors: [e.message] }; }
+    var out = decodeRecord(cur(), gen, rec.bytes.slice(0, want));   // only values that are completely in the record
+    if (out.error) { ok = false; parts.push("The decoder failed: " + out.error); }
     var table = el("table", { "class": "g-table" }), head = el("tr");
     ["Value", "Reading"].forEach(function (h) { head.appendChild(el("th", null, h)); });
     table.appendChild(head);
-    var data = (out && out.data) || {};
+    var data = out.data;
     Object.keys(data).forEach(function (k) { var tr = el("tr"); tr.appendChild(el("td", null, k)); tr.appendChild(el("td", null, String(data[k]))); table.appendChild(tr); });
-    var zero = ((out && out.warnings) || []).filter(function (w) { return /returned all zero values/.test(w) && !/ALL sensors/.test(w); });
-    zero.forEach(function (w) { ok = false; parts.push(w.replace(/^Warning: Sensor at address (\d+) returned all zero values\./, "Sensor $1 sent no reading (all zeros). Check its wiring, then press the button again.")); });
-    if (want > STORED_RECORD_MAX) { parts.push("Only the first " + STORED_RECORD_MAX + " bytes are kept on the node, so only part of this reading was checked here."); }
+    out.zero.forEach(function (a) { ok = false; parts.push("Sensor " + a + " sent no reading (all zeros). Check its wiring, then press the button again."); });
+    if (want > STORED_RECORD_MAX && rec.len < want) { parts.push("The node keeps only the first " + rec.len + " of " + want + " bytes, so only part of this reading was checked here. Check the rest in The Things Stack."); }
     if (ok) { parts.unshift(el("strong", null, "The test reading looks right: " + rec.len + " bytes. Check that the values below make sense.")); }
     parts.push(table);
     box("gTestResult", ok ? "ok" : "warn", parts);
@@ -1131,6 +1175,8 @@
   $("gTestSkip").addEventListener("click", function () {
     if (!window.confirm("Skip the test reading?\n\nWithout it, nobody has checked that this node really sends the right data. Only skip if you will test it later.")) { return; }
     B.log("i", "Guided: test reading skipped.");
+    st.expectDrop = null;
+    if (st.auto) { st.auto = false; autoBar("warn", "The setup was sent and checked, but the test reading was skipped. Test this node before you rely on it."); }
     show("paperwork");
   });
 
@@ -1147,11 +1193,13 @@
     $("copyDecoder").click();
     box("gPaperMsg", "ok", "Copied. Paste it into this device's Uplink formatter (Custom JavaScript) in The Things Stack.");
   });
+  function closeLearn() { $("gLearn").hidden = true; st.learnDraft = null; st.learnDet = null; }
   $("gAnother").addEventListener("click", function () {
     work(async function () {
       if (B.client) { await dropOnPurpose(); }
       B.setProfile({ tdcMinutes: cur().tdcMinutes, warmupMs: cur().warmupMs, sensors: [] });
       $("nodeName").value = ""; $("site").value = ""; $("nodeId").value = "";
+      $("gPin").value = ""; $("pin").value = ""; closeLearn(); st.pendingFind = null;   // the next node has its own PIN and sensors
       st.found = []; st.unknown = []; st.busKnown = {}; st.loaded = null; st.sent = false; st.tested = false;
       updatePill();
     }).then(function () { show("start"); });

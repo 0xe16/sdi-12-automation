@@ -522,6 +522,12 @@ test("node formatter = the master with only SENSOR_CONFIG changed (plus added ty
     var by = []; var len = 3 + Math.floor(Math.random() * 30);
     for (var i = 0; i < len; i++) { by.push(Math.random() < 0.3 ? 0 : Math.floor(Math.random() * 256)); }
     by[0] = by[0] & 0x7F;
+    if (by.length < 27) {   // too short for these three sensors: no values, rather than guessing whose bytes they are (2026-12-22)
+      var short = runFormatter(text, by);
+      assert.deepStrictEqual(Object.keys(short.data).filter(function (k) { return k !== "BatV" && k !== "status"; }), []);
+      assert.ok(/Payload is \d+ bytes, expected 27\. No sensor values decoded/.test(short.warnings[0]), short.warnings[0]);
+      continue;
+    }
     assert.strictEqual(JSON.stringify(runFormatter(text, by)), JSON.stringify(runFormatter(old, by)));
   }
 });
@@ -872,4 +878,106 @@ test("re-address: a free-address check that times out stops the change instead o
   assert.strictEqual(r.ok, false);
   assert.ok(/didn't answer in time/.test(r.note), r.note);
   assert.ok(c.sent.indexOf("AT+CFGDEV=0A4!,0") < 0, "no address change sent");
+});
+
+// ---- Fixes of 2026-12-22 ----
+// A node whose first command is answered late, after the client gave up on it.
+function lateNode(delay, opts) {
+  var node = new core.FakeNode(Object.assign({ latency: 1 }, opts || {})), write = node.write.bind(node), first = true;
+  node.write = function (t) {
+    if (!first) { return write(t); }
+    first = false; setTimeout(function () { write(t); }, delay); return Promise.resolve();
+  };
+  return node;
+}
+
+test("a late reply is not taken for the answer to the next command", async function () {
+  var logs = [];
+  var c = new core.AtClient(lateNode(150), { timeoutMs: 60, lateMs: 1000, log: function (d, t) { logs.push(t); } });
+  await assert.rejects(c.command("AT+VER=?"), /Timed out/);
+  assert.strictEqual((await c.command("AT+TDC=?")).reply, "1200000");
+  assert.ok(logs.some(function (l) { return /late answer to AT\+VER=\?/.test(l); }));
+  c = new core.AtClient(lateNode(150), { timeoutMs: 60, lateMs: 1000 });
+  var scan = await core.detectSensors(c, [1, 2, 3, 4], 60, null, 60, true);
+  assert.deepStrictEqual(scan.map(function (r) { return [r.present, !!r.noAnswer, !!r.garbled]; }),
+    [[false, true, false], [true, false, false], [true, false, false], [false, false, false]]);
+});
+
+test("waiting for a late reply ends after a while, at once when the link closes, and forgetLate skips it", async function () {
+  var sent = [], t = { write: function (x) { sent.push(x.trim()); return Promise.resolve(); } };
+  var c = new core.AtClient(t, { timeoutMs: 30, lateMs: 120 });
+  await assert.rejects(c.command("AT+A=?"), /Timed out/);
+  var t0 = Date.now(); await assert.rejects(c.command("AT+B=?"), /Timed out/);
+  assert.ok(Date.now() - t0 >= 110, "waited for the late reply first");
+  c.forgetLate(); t0 = Date.now(); await assert.rejects(c.command("AT+C=?"), /Timed out/);
+  assert.ok(Date.now() - t0 < 100, "no wait after forgetLate");
+  var p = c.command("AT+D=?"); setTimeout(function () { c.markClosed(); }, 20);
+  await assert.rejects(p, /connection was closed|Not connected/);
+  assert.ok(sent.indexOf("AT+D=?") < 0, "not sent once the link is gone");
+});
+
+test("a PIN typed as a command is masked everywhere", async function () {
+  var logs = [], log = function (d, t) { logs.push(t); };
+  var c = new core.AtClient(new core.FakeNode({ latency: 1, requirePin: true }), { timeoutMs: 500, log: log });
+  assert.strictEqual((await c.command("123456")).ok, true);
+  var echo = { write: function () { setTimeout(function () { echo.onLine("ABC123"); echo.onLine("Incorrect Password"); }, 1); return Promise.resolve(); } };
+  var bad = new core.AtClient(echo, { timeoutMs: 200, log: log });
+  assert.strictEqual((await bad.command("ABC123")).ok, false);
+  var mute = new core.AtClient({ write: function () { return Promise.resolve(); } }, { timeoutMs: 20, lateMs: 0, log: log });
+  await assert.rejects(mute.command("ZZ9999"), function (e) { return !/ZZ9999/.test(e.message); });
+  assert.ok(!/123456|ABC123|ZZ9999/.test(logs.join("\n")), logs.join("\n"));
+  assert.ok(!core.looksLikePin("ATZ") && !core.looksLikePin("AT+VER=?") && core.looksLikePin("ATLAS1"));
+});
+
+test("sampling interval: 1 to 35791 minutes", function () {
+  var errs = function (m) { return core.generateConfig(Object.assign({}, three, { tdcMinutes: m })).errors; };
+  [0, 0.01, 0.99, 35792, NaN].forEach(function (m) { assert.ok(/Sampling interval must be 1 to 35791/.test(errs(m).join()), String(m)); });
+  [1, 20, 35791].forEach(function (m) { assert.deepStrictEqual(errs(m), []); });
+  assert.ok(35791 * 60000 < Math.pow(2, 31));
+});
+
+test("a label with a line break or */ can't break the decoder", function () {
+  ["Soil\nprobe", "Probe */ v2", "a\u2028b"].forEach(function (label) {
+    core.importModels({ LBL: { label: label, idModel: "LBL", ttt: 1, prefix: "LBL", fields: [{ name: "a", bytes: 2, signed: true, div: 1 }], learnedFrom: { serial: "S\n1", date: "x" } } });
+    var g = core.generateConfig({ tdcMinutes: 20, warmupMs: 5000, sensors: [{ address: 1, model: "LBL", mode: "concurrent" }] });
+    assert.strictEqual(runFormatter(g.formatter, [0x0E, 0x2E, 1, 0, 7]).data.a, 7, JSON.stringify(label));
+  });
+  delete core.CATALOG.LBL;
+});
+
+test("import refuses models that would send or decode garbage, and says why; key order doesn't make a model different", function () {
+  var mk = function (f, ttt) { return { label: "b", idModel: "B", ttt: ttt === undefined ? 1 : ttt, prefix: "B", fields: [Object.assign({ name: "a", bytes: 2, signed: true, div: 1 }, f)] }; };
+  [[mk({ bytes: "2" }), /1-4 bytes/], [mk({ bytes: 5 }), /1-4 bytes/], [mk({ div: 0 }), /divisor/], [mk({ div: "x" }), /divisor/], [mk({ name: 3 }), /no name/], [mk({}, -1), /ttt/], [{ fields: [] }, /no fields/]].forEach(function (c) {
+    assert.ok(c[1].test(core.badModel("B", c[0])), core.badModel("B", c[0]));
+    assert.deepStrictEqual(core.importModels({ B: c[0] }), []);
+  });
+  ["odd name", ""].forEach(function (n) { assert.strictEqual(core.badModel("B", mk({ name: n })), null, "force-saved models still load"); });
+  assert.strictEqual(core.badModel("B", JSON.parse(JSON.stringify(mk({}, NaN)))), null, "force-saved with a blank ttt");
+  assert.ok(core.sameModel("B", mk({}), { fields: [{ div: 1, signed: true, bytes: 2, name: "a" }], prefix: "B" }));
+  assert.ok(!core.sameModel("B", mk({}), mk({ div: 10 })));
+});
+
+test("a stored record cut at 55 bytes: only complete values are shown, nothing invented", function () {
+  var sensors = [1, 2, 3, 4, 5, 6, 7].map(function (a) { return { address: a, model: "solyx14", mode: "concurrent" }; });
+  var prof = { tdcMinutes: 20, warmupMs: 5000, sensors: sensors }, g = core.generateConfig(prof);
+  assert.strictEqual(g.budget.bytes, 59);
+  var full = g.sampleUplink.trim().split(/\s+/).map(function (x) { return parseInt(x, 16); });
+  var all = core.decodeRecord(prof, g, full), cut = core.decodeRecord(prof, g, full.slice(0, 55));
+  assert.ok(!all.partial && cut.partial && !cut.error);
+  Object.keys(cut.data).forEach(function (k) { assert.strictEqual(cut.data[k], all.data[k], k); });
+  assert.ok(cut.data.SOLYX14_7_temperature_C !== undefined || cut.data[Object.keys(all.data).filter(function (k) { return /_7_/.test(k); })[1]] !== undefined, "the part of sensor 7 that is there");
+  assert.strictEqual(Object.keys(all.data).length - Object.keys(cut.data).length, 1, "only sensor 7's last value is missing");
+  assert.deepStrictEqual(cut.zero, []);
+  var z = full.slice(); for (var i = 11; i < 19; i++) { z[i] = 0; }
+  assert.deepStrictEqual(core.decodeRecord(prof, g, z).zero, [2], "an all-zero sensor is still found");
+});
+
+test("practice types are marked, stay marked through a file, and are dropped for a real node", function () {
+  var d = core.proposeModel({ address: 5, id: { model: "PRAC", vendor: "V" }, ttt: 1, mode: "concurrent", data: "5+1+2" });
+  d.key = "PRAC"; d.fields[0].name = "a"; d.fields[1].name = "b"; d.practice = true;
+  core.registerModel(d);
+  assert.strictEqual(core.exportModels(["PRAC"]).PRAC.practice, true);
+  core.importModels(JSON.parse(JSON.stringify(core.exportModels(["PRAC"]))));
+  assert.deepStrictEqual(core.dropPracticeModels(), ["PRAC"]);
+  assert.ok(!core.CATALOG.PRAC && core.CATALOG.solyx14);
 });

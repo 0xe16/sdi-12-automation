@@ -178,7 +178,8 @@ function registerModel(draft) {
     learnedFrom: draft.learnedFrom || (draft.serial ? { serial: draft.serial, data: draft.data, date: new Date().toISOString().slice(0, 10) }
                                                      : { serial: "(entered by hand)", data: "", date: new Date().toISOString().slice(0, 10) }),
     edited: draft.editing ? new Date().toISOString().slice(0, 10) : undefined,
-    forced: draft.forced || undefined
+    forced: draft.forced || undefined,
+    practice: draft.practice || undefined   // learned from the practice node: never kept in the browser
   };
   CATALOG[draft.key] = normalizeModel(m);
   return draft.key;
@@ -189,7 +190,7 @@ function draftFromModel(key, copy) {
   var m = CATALOG[key];
   var nk = copy ? (key.toUpperCase() + "_COPY").replace(/[^A-Za-z0-9_]/g, "_") : key;
   return {
-    key: nk, label: m.label + (copy ? " (copy)" : ""), idModel: copy ? "" : m.idModel, vendor: m.vendor || "", prefix: m.prefix, ttt: m.ttt,
+    key: nk, label: m.label + (copy ? " (copy)" : ""), idModel: copy ? "" : m.idModel, vendor: m.vendor || "", prefix: m.prefix, ttt: m.ttt, practice: m.practice,
     mode: "concurrent", data: "", editing: !copy, manual: true, originalKey: copy ? null : key, learnedFrom: copy ? null : m.learnedFrom,
     fields: m.fields.map(function (f, i) {
       return { name: f.pad ? "pad" + (i + 1) : f.name, pad: !!f.pad, bytes: f.bytes, signed: !!f.signed, div: f.div || 1,
@@ -210,22 +211,47 @@ function exportModels(keys) {
   keys.forEach(function (k) {
     var m = CATALOG[k];
     if (m && m.learned) {
-      out[k] = { label: m.label, idModel: m.idModel, vendor: m.vendor, ttt: m.ttt, prefix: m.prefix, fields: m.fields, sample: m.sample, learnedFrom: m.learnedFrom, edited: m.edited, forced: m.forced };
+      out[k] = { label: m.label, idModel: m.idModel, vendor: m.vendor, ttt: m.ttt, prefix: m.prefix, fields: m.fields, sample: m.sample, learnedFrom: m.learnedFrom, edited: m.edited, forced: m.forced, practice: m.practice };
     }
   });
   return out;
+}
+// What makes a model from a file unusable (it would send broken commands or decode wrongly), or null. Force-saved
+// models may still carry other problems (an odd or empty field name, a blank ttt), so only what breaks the output is refused.
+function badModel(k, m) {
+  if (!NAME_RE.test(k)) { return "its key must be letters, digits and _"; }
+  if (!m || !Array.isArray(m.fields) || !m.fields.length) { return "it has no fields"; }
+  if (m.ttt !== undefined && m.ttt !== null && (typeof m.ttt !== "number" || !(m.ttt >= 0))) { return "its ttt (seconds until data is ready) must be 0 or more"; }
+  for (var i = 0; i < m.fields.length; i++) {
+    var f = m.fields[i] || {};
+    if ([1, 2, 3, 4].indexOf(f.bytes) < 0) { return "field " + (i + 1) + " must use 1-4 bytes"; }
+    if (f.pad) { continue; }
+    if (typeof f.name !== "string") { return "field " + (i + 1) + " has no name"; }
+    if (f.div !== undefined && (typeof f.div !== "number" || !(f.div >= 1) || !isFinite(f.div))) { return "field " + (i + 1) + " has a bad divisor"; }
+  }
+  return null;
+}
+// Do two models send and decode the same way? (whatever the order of the keys in the file)
+function sameModel(k, a, b) {
+  var flat = function (m) { return JSON.stringify([m.prefix || k, m.fields.map(function (f) { return f.pad ? ["pad", f.bytes] : [f.name, f.bytes, !!f.signed, f.div || 1]; })]); };
+  return flat(a) === flat(b);
 }
 function importModels(obj) {
   var added = [];
   Object.keys(obj || {}).forEach(function (k) {
     if (CATALOG[k] && !CATALOG[k].learned) { return; }          // never overwrite a built-in model
     var m = obj[k];
-    if (!m || !Array.isArray(m.fields) || !NAME_RE.test(k)) { return; }
-    CATALOG[k] = normalizeModel({ label: m.label, verified: true, learned: true, idModel: m.idModel, vendor: m.vendor, ttt: m.ttt,
-      formatterType: k, prefix: m.prefix || k, fields: m.fields, sample: m.sample || [], learnedFrom: m.learnedFrom, edited: m.edited, forced: m.forced });
+    if (badModel(k, m)) { return; }
+    CATALOG[k] = normalizeModel({ label: String(m.label || k), verified: true, learned: true, idModel: m.idModel, vendor: m.vendor, ttt: m.ttt,
+      formatterType: k, prefix: m.prefix || k, fields: m.fields, sample: m.sample || [], learnedFrom: m.learnedFrom, edited: m.edited, forced: m.forced, practice: m.practice });
     added.push(k);
   });
   return added;
+}
+
+// Forget the types learned from the practice node (a real node is about to be used). Returns their keys.
+function dropPracticeModels() {
+  return Object.keys(CATALOG).filter(function (k) { return CATALOG[k].practice; }).map(function (k) { delete CATALOG[k]; return k; });
 }
 
 var FORMATTER_TEMPLATE = "";  // set by the page (or by tests) before generating
@@ -244,6 +270,7 @@ var STORED_RECORD_MAX = 55;
 
 // ---- Generator ----------------------------------------------------------------
 
+var MIN_INTERVAL_MIN = 1, MAX_INTERVAL_MIN = 35791;   // the maximum is what a signed 32-bit AT+TDC (ms) can hold
 function validateProfile(profile) {
   var errors = [];
   var seen = {};
@@ -256,8 +283,9 @@ function validateProfile(profile) {
     seen[s.address] = true;
     if (!CATALOG[s.model]) { errors.push("Unknown sensor model " + s.model + "."); }
     if (s.mode !== "concurrent" && s.mode !== "sequential") { errors.push("Address " + s.address + ": unknown read mode."); }
+    if (s.ttt !== undefined && s.ttt !== null && !(s.ttt >= 0)) { errors.push("Address " + s.address + ": ttt must be 0 or more."); }
   });
-  if (!(profile.tdcMinutes > 0)) { errors.push("Sampling interval must be above 0."); }
+  if (!(profile.tdcMinutes >= MIN_INTERVAL_MIN && profile.tdcMinutes <= MAX_INTERVAL_MIN)) { errors.push("Sampling interval must be " + MIN_INTERVAL_MIN + " to " + MAX_INTERVAL_MIN + " minutes."); }
   if (!(profile.warmupMs >= 0)) { errors.push("12 V warm-up must be 0 or more."); }
   return errors;
 }
@@ -435,9 +463,12 @@ function masterTypeFor(m) {
   return null;
 }
 
+// Labels and names go into comments of the decoder: keep them on one line and never end the comment.
+function commentText(t) { return String(t === undefined || t === null ? "" : t).replace(/[\r\n\u2028\u2029]+/g, " ").replace(/\*\//g, "* /"); }
+
 function fieldDescription(f) {
   if (f.pad) { return "padding (" + f.bytes + " bytes)"; }
-  return f.name + " (" + (f.signed ? "int" : "uint") + 8 * f.bytes + (f.div > 1 ? "/" + f.div : "") + ")";
+  return commentText(f.name) + " (" + (f.signed ? "int" : "uint") + 8 * f.bytes + (f.div > 1 ? "/" + f.div : "") + ")";
 }
 
 // One parseSpecificSensor branch written like the master's own.
@@ -445,7 +476,7 @@ function typeBlock(n, m, needsReadField) {
   var len = m.fields.reduce(function (s, f) { return s + f.bytes; }, 0);
   var v = "t" + n + "_";
   var out = ["    else if (sensorType === " + n + " && ptr + " + len + " <= dataBytes.length) {",
-             "        // " + m.label + (m.learnedFrom ? " (learned from " + m.learnedFrom.serial + ", " + m.learnedFrom.date + ")" : "") + ", added by the SDI-12 setup tool"];
+             "        // " + commentText(m.label + (m.learnedFrom ? " (learned from " + m.learnedFrom.serial + ", " + m.learnedFrom.date + ")" : "")) + ", added by the SDI-12 setup tool"];
   var assigns = [];
   m.fields.forEach(function (f, i) {
     if (f.pad) { out.push("        ptr += " + f.bytes + "; // padding"); return; }
@@ -489,13 +520,13 @@ function buildFormatter(sensors) {
   if (added.length) {
     var blocks = added.map(function (a) { return typeBlock(a.number, a.m, needsReadField); }).join("");
     text = text.replace(/(\n    return ptr;\n\}\n)/, function (all) { return "\n" + blocks.replace(/\n$/, "") + all; });
-    var lens = added.map(function (a) { return "    if (sensorType === " + a.number + ") return " + a.m.bytes + ";  // " + a.m.label + " (setup tool)"; }).join("\n");
+    var lens = added.map(function (a) { return "    if (sensorType === " + a.number + ") return " + a.m.bytes + ";  // " + commentText(a.m.label) + " (setup tool)"; }).join("\n");
     text = text.replace(/(\n    return 0;\n\}\n\nfunction parseSpecificSensor)/, function (all) { return "\n" + lens + all; });
     var docs = added.map(function (a) {
-      return " * " + a.number + " = " + a.m.label + " → " + a.m.fields.map(fieldDescription).join(", ") + " [" + a.m.bytes + " bytes, added by the setup tool]";
+      return " * " + a.number + " = " + commentText(a.m.label) + " → " + a.m.fields.map(fieldDescription).join(", ") + " [" + a.m.bytes + " bytes, added by the setup tool]";
     }).join("\n");
     text = text.replace(/(\n \*\n \* OUTPUT FIELD NAMING:)/, function (all) { return "\n" + docs + all; });
-    added.forEach(function (a) { changes.push("Added sensor type " + a.number + ": " + a.m.label + " -> " + a.m.fields.map(fieldDescription).join(", ") + " (" + a.m.bytes + " bytes)"); });
+    added.forEach(function (a) { changes.push("Added sensor type " + a.number + ": " + commentText(a.m.label) + " -> " + a.m.fields.map(fieldDescription).join(", ") + " (" + a.m.bytes + " bytes)"); });
     if (needsReadField.v) {
       text = text.replace(/(\nfunction decodeUplinkV3)/, function (all) {
         return "\nfunction readField(bytes, offset, n, signed) { var v = 0; for (var i = 0; i < n; i++) v = v * 256 + bytes[offset + i]; if (signed && v >= Math.pow(2, 8 * n - 1)) v -= Math.pow(2, 8 * n); return v; }  // setup tool" + all;
@@ -503,7 +534,7 @@ function buildFormatter(sensors) {
       changes.push("Added helper readField() for 1- or 3-byte values");
     }
   }
-  var names = sorted.map(function (s) { return "address " + s.address + " " + CATALOG[s.model].label + " (type " + types[s.model] + ")"; });
+  var names = sorted.map(function (s) { return "address " + s.address + " " + commentText(CATALOG[s.model].label) + " (type " + types[s.model] + ")"; });
   text = "// Node copy generated by the SDI-12 setup tool from the lab master formatter: " + names.join("; ") + "\n" +
     (changes.length ? "// Changes from the master: " + changes.join(" | ") + "\n" : "// No changes from the master.\n") + text;
   return { text: text, config: cfg, types: types, changes: changes, added: added.map(function (a) { return { number: a.number, model: a.model, label: a.m.label }; }) };
@@ -527,6 +558,26 @@ function payloadLayout(sensors) {
     });
   });
   return rows;
+}
+
+// Decode a stored record, which may hold only the first bytes of a long payload (AT+PLDTA keeps 55): only values that
+// are completely in it are returned. Returns { data, zero: [addresses that sent all zeros], partial, error }.
+function decodeRecord(profile, gen, bytes) {
+  var want = gen.budget.bytes, partial = bytes.length < want, full = bytes.slice(0, want), out;
+  while (full.length < want) { full.push(0); }
+  try { out = new Function(gen.formatter + "\nreturn decodeUplink;")()({ bytes: full, fPort: 2 }); }
+  catch (e) { return { data: {}, zero: [], partial: partial, error: e.message }; }
+  var rows = payloadLayout(profile.sensors), data = {}, ends = {}, zero = {};
+  rows.forEach(function (r) {
+    var end = r.offset + r.bytes;
+    if (r.key && end <= bytes.length && out.data && out.data[r.key] !== undefined) { data[r.key] = out.data[r.key]; }
+    if (r.address === "") { return; }
+    ends[r.address] = end;
+    if (zero[r.address] === undefined) { zero[r.address] = true; }
+    if (full.slice(r.offset, end).some(function (b) { return b !== 0; })) { zero[r.address] = false; }
+  });
+  return { data: data, partial: partial, error: null,
+           zero: Object.keys(zero).filter(function (a) { return zero[a] && ends[a] <= bytes.length; }).map(Number) };
 }
 
 // Short id of a configuration (same commands = same id), so a sheet can be matched to what was pushed.
@@ -622,6 +673,12 @@ function isRadioNoise(line) {
   return false;
 }
 
+// A reply can come ~10 s late (bench 2026-12-01), after its command timed out. Replies to settings don't say which
+// command they answer, so the next command waits for the late one, up to this long after the timeout.
+var LATE_REPLY_MS = 10000;
+// Commands start with AT; a bare word of letters and digits typed as a command is a PIN.
+function looksLikePin(cmd) { return !/^AT(Z$|\+|$)/i.test(cmd) && /^[A-Za-z0-9]{4,16}$/.test(cmd); }
+
 function AtClient(transport, opts) {
   this.t = transport;
   this.opts = opts || {};
@@ -634,11 +691,15 @@ function AtClient(transport, opts) {
   this.chain = Promise.resolve();
   this.closed = false;
   this.cancel = null;
+  this.late = null;      // a command that timed out and may still be answered: { cmd, until, done }
+  this.lateMs = this.opts.lateMs !== undefined ? this.opts.lateMs : LATE_REPLY_MS;
+  this.secret = "";      // a PIN typed as a command, masked like the one in the PIN box
   var self = this;
   transport.onLine = function (raw) {
-    // The console shows every line exactly as received (untrimmed, blank lines too). Parsing uses the trimmed text.
-    self.log("<", raw.length === 0 ? "(blank line)" : raw);
+    // The console shows every line exactly as received (untrimmed, blank lines too), except a PIN the node echoes.
+    // Parsing uses the trimmed text.
     var line = raw.trim();
+    self.log("<", raw.length === 0 ? "(blank line)" : self.mask(line) !== line ? self.mask(line) : raw);
     if (line.length > 0 && self.collector) { self.collector(line); }
   };
 }
@@ -648,6 +709,45 @@ AtClient.prototype.setOptions = function (o) {
   if (o.pin !== undefined) { this.pin = o.pin; }
   if (o.pinFormat) { this.pinFormat = o.pinFormat; }
   if (o.eol !== undefined) { this.eol = o.eol; }
+};
+
+AtClient.prototype.mask = function (text) {
+  return text && (text === this.pin || text === this.secret) ? "(PIN)" : text;
+};
+
+// After a timeout: listen for the late reply, and make the next command wait for it (see LATE_REPLY_MS).
+AtClient.prototype._expectLate = function (cmd) {
+  var self = this;
+  var late = self.late = { cmd: cmd, until: Date.now() + self.lateMs, done: null };
+  self.collector = function (line) {
+    if (isRadioNoise(line)) { late.until = Math.max(late.until, Date.now() + self.lateMs); return; }
+    if (line === "OK" || /^(AT_[A-Z_]*)?ERROR/i.test(line) || /correct password/i.test(line)) {
+      self.log("i", "That was the late answer to " + cmd + "; it is not used.");
+      self.forgetLate();
+    }
+  };
+};
+// Nothing more is coming (the late reply arrived, the wait is over, or the node restarted).
+AtClient.prototype.forgetLate = function () {
+  var late = this.late;
+  if (!late) { return; }
+  this.late = null; this.collector = null;
+  if (late.done) { late.done(); }
+};
+AtClient.prototype._settle = function () {
+  var self = this, late = self.late;
+  if (!late) { return Promise.resolve(); }
+  if (Date.now() >= late.until) { self.forgetLate(); return Promise.resolve(); }
+  self.log("i", "Waiting for the node's late answer to " + late.cmd + " first, so it isn't mistaken for the next one.");
+  return new Promise(function (resolve, reject) {
+    var timer;
+    late.done = function () { clearTimeout(timer); resolve(); };
+    self.cancel = function (err) { clearTimeout(timer); self.late = null; self.collector = null; reject(err); };
+    (function wait() {
+      if (Date.now() >= late.until) { self.forgetLate(); return; }
+      timer = setTimeout(wait, late.until - Date.now());
+    })();
+  });
 };
 
 // Serialized: one command in flight at a time. Resolves {ok, reply, warnings, raw}.
@@ -663,7 +763,7 @@ AtClient.prototype.command = function (cmd, timeoutMs) {
   if (self.closed) { return Promise.reject(new Error("Not connected: the connection was closed.")); }
   var run = function () {
     if (self.closed) { return Promise.reject(new Error("Not connected: the connection was closed.")); }
-    return self._run(cmd, timeoutMs || self.timeoutMs, false);
+    return self._settle().then(function () { return self._run(cmd, timeoutMs || self.timeoutMs, false); });
   };
   var p = self.chain.then(run, run);
   self.chain = p.catch(function () {});
@@ -677,11 +777,13 @@ var BUSY_RETRY_MS = 3000, BUSY_RETRIES = 10;
 AtClient.prototype._run = function (cmd, timeoutMs, isRetry, busyTry) {
   var self = this;
   busyTry = busyTry || 0;
+  var secret = looksLikePin(cmd) || (!!self.pin && cmd === self.pin);
+  if (secret) { self.secret = cmd; }
   return new Promise(function (resolve, reject) {
     var raw = [];
     var onTimeout = function () {
-      self.collector = null;
-      reject(new Error("Timed out waiting for reply to " + cmd));
+      self._expectLate(self.mask(cmd));
+      reject(new Error("Timed out waiting for reply to " + self.mask(cmd)));
     };
     var timer = setTimeout(onTimeout, timeoutMs);
     self.cancel = function (err) { clearTimeout(timer); self.collector = null; reject(err); };
@@ -692,11 +794,17 @@ AtClient.prototype._run = function (cmd, timeoutMs, isRetry, busyTry) {
       if (/^AT_BUSY_ERROR/i.test(line) && busyTry < BUSY_RETRIES) {
         clearTimeout(timer);
         self.collector = null;
-        self.log("i", "The node is busy (sending a reading). Trying " + cmd + " again in " + BUSY_RETRY_MS / 1000 + " s.");
+        self.log("i", "The node is busy (sending a reading). Trying " + self.mask(cmd) + " again in " + BUSY_RETRY_MS / 1000 + " s.");
         setTimeout(function () {
           if (self.closed) { reject(new Error("Not connected: the connection was closed.")); return; }
           self._run(cmd, timeoutMs, isRetry, busyTry + 1).then(resolve, reject);
         }, BUSY_RETRY_MS);
+        return;
+      }
+      if (secret && /correct password/i.test(line)) {   // a PIN typed as a command is answered without an OK
+        clearTimeout(timer);
+        self.collector = null;
+        resolve({ ok: !/incorrect/i.test(line), reply: line, warnings: [], raw: raw });
         return;
       }
       if (/incorrect password/i.test(line)) {
@@ -726,7 +834,7 @@ AtClient.prototype._run = function (cmd, timeoutMs, isRetry, busyTry) {
         resolve({ ok: ok, reply: reply.join("\n").trim(), warnings: warnings, raw: raw });
       }
     };
-    self.log(">", cmd);
+    self.log(">", self.mask(cmd));
     self.t.write(cmd + self.eol).catch(function (e) { clearTimeout(timer); self.collector = null; reject(e); });
   });
 };
@@ -738,7 +846,7 @@ AtClient.prototype.unlock = function (timeoutMs) {
   var run = function () {
     if (self.closed) { return Promise.reject(new Error("Not connected: the connection was closed.")); }
     if (!self.pin) { return Promise.resolve({ ok: null, note: "No PIN entered." }); }
-    return new Promise(function (resolve, reject) {
+    return self._settle().then(function () { return new Promise(function (resolve, reject) {
       var done = function (ok, note) { clearTimeout(timer); self.collector = null; resolve({ ok: ok, note: note }); };
       var timer = setTimeout(function () { done(null, "No answer to the PIN within " + Math.round((timeoutMs || 4000) / 1000) + " s."); }, timeoutMs || 4000);
       self.cancel = function (err) { clearTimeout(timer); self.collector = null; reject(err); };
@@ -752,7 +860,7 @@ AtClient.prototype.unlock = function (timeoutMs) {
       };
       self.log(">", "(PIN)");
       self.t.write(self.pinFormat.replace("{pin}", self.pin) + self.eol).catch(function (e) { clearTimeout(timer); self.collector = null; reject(e); });
-    });
+    }); });
   };
   var p = self.chain.then(run, run);
   self.chain = p.catch(function () {});
@@ -1381,7 +1489,7 @@ if (typeof module !== "undefined") {
     parseId: parseId, probeAddress: probeAddress, detectSensors: detectSensors, parseAddressList: parseAddressList,
     sensorsFromDetection: sensorsFromDetection, parseStoredRecords: parseStoredRecords, suggestModes: suggestModes, maxAddress: maxAddress, STORED_RECORD_MAX: STORED_RECORD_MAX, isRadioNoise: isRadioNoise, findCatalogModel: findCatalogModel, testRead: testRead, readdressSensor: readdressSensor, identifyAddress: identifyAddress, identifyAt: identifyAt, draftFromModel: draftFromModel, blankDraft: blankDraft,
     parseValues: parseValues, proposeModel: proposeModel, addReading: addReading, checkModel: checkModel, registerModel: registerModel,
-    exportModels: exportModels, payloadLayout: payloadLayout, deploymentCsv: deploymentCsv, deploymentSheet: deploymentSheet, configId: configId, importModels: importModels, encodeValues: encodeValues, generateFormatter: generateFormatter, buildFormatter: buildFormatter
+    exportModels: exportModels, badModel: badModel, sameModel: sameModel, dropPracticeModels: dropPracticeModels, decodeRecord: decodeRecord, looksLikePin: looksLikePin, payloadLayout: payloadLayout, deploymentCsv: deploymentCsv, deploymentSheet: deploymentSheet, configId: configId, importModels: importModels, encodeValues: encodeValues, generateFormatter: generateFormatter, buildFormatter: buildFormatter
   };
 }
 // ==== CORE END ====
